@@ -1,0 +1,324 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {test} from 'node:test'
+import {fileURLToPath} from 'node:url'
+import {APPS, readSource} from './build.mjs'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const contract = JSON.parse(readFileSync(join(root, 'contract/mawsom-server.json'), 'utf8'))
+const {name: NAME, serverUrl} = readSource(root)
+const skill = readFileSync(join(root, `plugins/agent-plugins/skills/${NAME}/SKILL.md`), 'utf8')
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/
+
+function bodyStart(text) {
+  const match = FRONTMATTER.exec(text)
+  assert.ok(match, 'the skill starts with frontmatter')
+  return match[0].length
+}
+
+const body = skill.slice(bodyStart(skill))
+const codeSpans = (text) => [...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1])
+
+const SERVER_NAMES = new Set(contract.error_codes)
+function addNames(schema) {
+  if (schema === null || typeof schema !== 'object') return
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'properties') for (const property of Object.keys(value)) SERVER_NAMES.add(property)
+    if (key === 'enum') for (const option of value) SERVER_NAMES.add(String(option))
+    addNames(value)
+  }
+}
+for (const tool of contract.tools) {
+  SERVER_NAMES.add(tool.name)
+  addNames(tool.inputSchema)
+  addNames(tool.outputSchema)
+}
+
+// Each bullet, nested ones included, and each paragraph of the body, as offsets into the text. A bullet starts after
+// its "- " and runs to the next item, blank line or heading.
+function blocks(text) {
+  const found = []
+  let current = null
+  let at = bodyStart(text)
+  for (const line of text.slice(at).split(/(?<=\n)/)) {
+    const content = line.replace(/\r?\n$/, '')
+    const bullet = /^\s*- /.exec(content)
+    const prose = content.trim() !== '' && !content.startsWith('#')
+    if (bullet) found.push((current = {start: at + bullet[0].length, end: at + content.length}))
+    else if (!prose) current = null
+    else if (current) current.end = at + content.length
+    else found.push((current = {start: at, end: at + content.length}))
+    at += line.length
+  }
+  return found
+}
+
+function holding(text, token) {
+  const block = blocks(text).find(({start, end}) => text.slice(start, end).includes(token))
+  assert.ok(block, `no bullet or paragraph holds ${token}`)
+  return block
+}
+
+function paragraph(text, token) {
+  const {start, end} = holding(text, token)
+  return text.slice(start, end)
+}
+
+function breakRule(text, token, wrong) {
+  const {start, end} = holding(text, token)
+  return `${text.slice(0, start)}${wrong}${text.slice(end)}`
+}
+
+function section(text, heading) {
+  const lines = text.slice(bodyStart(text)).split(/\r?\n/)
+  const level = (line) => /^(#+) /.exec(line)?.[1].length ?? Infinity
+  const at = lines.findIndex((line) => level(line) !== Infinity && line.replace(/^#+ /, '') === heading)
+  assert.ok(at >= 0, `no heading ${heading}`)
+  const end = lines.findIndex((line, index) => index > at && level(line) <= level(lines[at]))
+  return lines.slice(at + 1, end === -1 ? undefined : end).join('\n')
+}
+
+function inOrder(text, phrases) {
+  let from = 0
+  for (const phrase of phrases) {
+    const at = text.indexOf(phrase, from)
+    assert.ok(at >= 0, `missing, or out of order: ${phrase}`)
+    from = at + phrase.length
+  }
+}
+
+function after(text, token) {
+  const at = text.indexOf(token)
+  assert.ok(at >= 0, `missing ${token}`)
+  return text.slice(at)
+}
+
+function namesOnlyTheServer(text) {
+  const words = text.slice(bodyStart(text))
+  for (const word of words.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? []) {
+    assert.ok(SERVER_NAMES.has(word), `the Mawsom server has no ${word}`)
+  }
+  for (const span of codeSpans(words).filter((span) => /^[a-z][a-z0-9_]*$/.test(span))) {
+    assert.ok(SERVER_NAMES.has(span) || ['true', 'false', 'null', 'curl', NAME].includes(span), `the Mawsom server has no ${span}`)
+  }
+}
+
+// Rules 1 to 10. Each check throws when the skill breaks its rule. Each wrong copy reverses one meaning of the bullet
+// that holds the token, and keeps every other phrase that the check looks for.
+const RULES = [
+  {
+    token: 'one-line summary',
+    check(text) {
+      const rule = paragraph(text, 'one-line summary')
+      inOrder(rule, ['one-line summary', 'yes', 'go ahead'])
+      assert.match(rule, /wait for (the person's|their) yes/i)
+      assert.doesNotMatch(rule, /(don't|do not|never) wait/i)
+    },
+    wrong: ["Show its one-line summary and mark it ready. Don't wait for their yes, because they said to go ahead before."],
+  },
+  {
+    token: '`out_of_date`',
+    check(text) {
+      assert.match(paragraph(text, '`out_of_date`'), /say so before/i)
+    },
+    wrong: ["If the plan's `out_of_date` is true, suggest marking it ready before you say so."],
+  },
+  {
+    token: '`busy`',
+    check(text) {
+      inOrder(paragraph(text, '`busy`'), ['same arguments', 'same `idempotency_key`', 'at most twice'])
+    },
+    wrong: ['On `busy`, retry with the same arguments and a new `idempotency_key`, at most twice.'],
+  },
+  {
+    token: '`stale_pass`',
+    check(text) {
+      const rule = after(paragraph(text, '`stale_pass`'), '`stale_pass`')
+      inOrder(rule, ['status again', 'ask the person'])
+      assert.doesNotMatch(rule, /\b(call|retry|send)\b/i)
+    },
+    wrong: ['On `stale_pass`, read the status again, ask the person, and retry with the same `pass_token`.'],
+  },
+  {
+    token: 'response is lost',
+    check(text) {
+      inOrder(after(paragraph(text, 'response is lost'), 'response is lost'), ['once more', 'same `idempotency_key`', 'same `pass_token`'])
+      const changed = after(paragraph(text, 'response is lost'), '`pass_token` has changed')
+      inOrder(changed, ['status again', 'ask the person'])
+      assert.doesNotMatch(changed, /\b(call|retry|send)\b/i)
+    },
+    wrong: [
+      'If its response is lost, call it once more with the same `idempotency_key` and the new `pass_token`. If the `pass_token` has changed, read the status again and ask the person.',
+      'If its response is lost, call it once more with a new `idempotency_key` and the same `pass_token`. If the `pass_token` has changed, read the status again and ask the person.',
+      'If its response is lost, call it once more with the same `idempotency_key` and the same `pass_token`. If the `pass_token` has changed, read the status again, ask the person, then call it once more with the same `idempotency_key` and the new `pass_token`.',
+    ],
+  },
+  {
+    token: '`refresh_ticket_questions`',
+    check(text) {
+      const rule = paragraph(text, '`refresh_ticket_questions`')
+      inOrder(rule, ['`stale`', '`refresh_ticket_questions`', '`get_ticket_status` again'])
+      assert.match(rule, /(don't|do not|never) ask the person about a question whose `stale`/i)
+    },
+    wrong: ['Ask the person about a question whose `stale` is true, then call `refresh_ticket_questions` and read `get_ticket_status` again.'],
+  },
+  {
+    token: '`stale_question`',
+    check(text) {
+      const rule = paragraph(text, '`stale_question`')
+      inOrder(rule, ['`stale_question`', 'ask the person', 'earlier answer'])
+      assert.match(rule, /(don't|do not|never) send their earlier answer/i)
+    },
+    wrong: ['On `stale_question`, ask the person about the changed question, then send their earlier answer.'],
+  },
+  {
+    token: '`upload_link_used`',
+    check(text) {
+      assert.match(paragraph(text, '`upload_link_used`'), /`list_ticket_files` first, and get a new link only if the file isn't there/i)
+    },
+    wrong: ['On `upload_link_used`, call `list_ticket_files` first, and get a new link only if the file is there.'],
+  },
+  {
+    token: '`upload_in_progress`',
+    check(text) {
+      const rule = paragraph(text, '`upload_in_progress`')
+      inOrder(rule, ['still running', '`list_ticket_files`', 'same command again'])
+      assert.match(rule, /(don't|do not|never) get a new link while it runs/i)
+      assert.ok(!rule.includes('`upload_link_used`'))
+    },
+    wrong: ["On `upload_in_progress`, the first upload is still running, so get a new link while it runs, then call `list_ticket_files`, and run the same command again if the file isn't there."],
+  },
+  {
+    token: 'asks for a repository',
+    check(text) {
+      inOrder(paragraph(text, 'asks for a repository'), ['`list_projects`', '`set_ticket_repository` only after they choose', 'agrees'])
+    },
+    wrong: ['If the message asks for a repository, read `list_projects`, call `set_ticket_repository` with the one that matches the git remote, tell the person after they choose, and replan unless the person agrees otherwise.'],
+  },
+]
+
+test('the snapshot records one Mawsom commit and the whole contract', () => {
+  // mawsom_sha matches /^[0-9a-f]{40}$/; tools is non-empty, and each tool has a name, a description,
+  // an inputSchema, an outputSchema and annotations
+  assert.match(contract.mawsom_sha, /^[0-9a-f]{40}$/)
+  assert.ok(contract.tools.length > 0)
+  for (const tool of contract.tools) {
+    for (const key of ['name', 'description', 'inputSchema', 'outputSchema', 'annotations']) assert.ok(tool[key], `${tool.name} ${key}`)
+  }
+  // instructions includes person_decides; every tool description ends with person_decides
+  assert.ok(contract.instructions.includes(contract.person_decides))
+  for (const tool of contract.tools) assert.ok(tool.description.endsWith(contract.person_decides), tool.name)
+  // upload.command includes upload.header and '<file>'; guided_error_codes is a subset of error_codes
+  assert.ok(contract.upload.command.includes(contract.upload.header))
+  assert.ok(contract.upload.command.includes('<file>'))
+  for (const code of contract.guided_error_codes) assert.ok(contract.error_codes.includes(code), code)
+})
+
+test('the skill says the person decides, word for word', () => {
+  // the body includes contract.person_decides
+  assert.ok(body.includes(contract.person_decides))
+})
+
+test('the skill names only tools, parameters and values the Mawsom server has', () => {
+  // every word of the body that matches /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/, in a code span or not, is in SERVER_NAMES
+  // every code span whose whole text matches /^[a-z][a-z0-9_]*$/ is in SERVER_NAMES, or is true, false, null, curl or
+  // readSource(root).name
+  namesOnlyTheServer(skill)
+  // the same check fails on a copy of the skill with `list_ticket` in place of `list_tickets`, and on one that adds the
+  // made-up code `upload_failed`
+  assert.throws(() => namesOnlyTheServer(skill.replaceAll('list_tickets', 'list_ticket')), assert.AssertionError)
+  assert.throws(() => namesOnlyTheServer(`${skill}\nOn \`upload_failed\`, stop.\n`), assert.AssertionError)
+})
+
+test('the skill covers every tool, state and error code the server tells agents about', () => {
+  const spans = new Set(codeSpans(body))
+  // every tool in contract.tools appears in a code span, except record_ticket_clarification and get_ticket_update,
+  // plan 1's tools for amending a ready ticket, which this workflow doesn't use
+  for (const {name} of contract.tools) {
+    if (!['record_ticket_clarification', 'get_ticket_update'].includes(name)) assert.ok(spans.has(name), name)
+  }
+  // every value of the enum that list_tickets' state parameter allows appears in a code span
+  const state = contract.tools.find(({name}) => name === 'list_tickets').inputSchema.properties.state
+  const states = state.anyOf?.find((option) => option.enum)?.enum ?? state.enum
+  assert.ok(states?.length > 0, 'list_tickets takes a state from an enum')
+  for (const value of states) assert.ok(spans.has(value), value)
+  // every code in contract.guided_error_codes appears in a code span
+  for (const code of contract.guided_error_codes) assert.ok(spans.has(code), code)
+})
+
+test('the skill follows rules 1 to 10, and each wrong-advice copy breaks its rule', () => {
+  // each check passes on the skill, and throws on breakRule(skill, <its token>, <each of its wrong copies>)
+  for (const [index, rule] of RULES.entries()) {
+    assert.doesNotThrow(() => rule.check(skill), `rule ${index + 1}`)
+    for (const wrong of rule.wrong) {
+      assert.throws(() => rule.check(breakRule(skill, rule.token, wrong)), assert.AssertionError, `rule ${index + 1}: ${wrong}`)
+    }
+  }
+  // paragraph(skill, '`upload_link_expired`') includes '`create_upload_link` again'
+  assert.ok(paragraph(skill, '`upload_link_expired`').includes('`create_upload_link` again'))
+  // paragraph(skill, '`waiting_for_help`') includes '`recovery`'
+  assert.ok(paragraph(skill, '`waiting_for_help`').includes('`recovery`'))
+})
+
+test("the skill keeps the spec's ticket rules", () => {
+  // includes 'how many', 'as written', 'open questions for the development team', 'standing direction', 'offer to
+  // attach', 'curl.exe', 'Invoke-WebRequest', '<file>', "can't delete", 'owner/repo' and '`next_cursor`'
+  for (const phrase of [
+    'how many', 'as written', 'open questions for the development team', 'standing direction', 'offer to attach',
+    'curl.exe', 'Invoke-WebRequest', '<file>', "can't delete", 'owner/repo', '`next_cursor`',
+  ]) {
+    assert.ok(body.includes(phrase), phrase)
+  }
+  // the bullet that reads the git remote says never to show or repeat its URL, which can hold a token
+  assert.match(paragraph(skill, '`git remote get-url origin`'), /never show or repeat the remote URL/i)
+  // and the limits, taken from the snapshot: '20 MiB', '16 KiB of UTF-8', '10 minutes' and '20,000 characters'
+  const text = contract.tools.find(({name}) => name === 'send_ticket_message').inputSchema.properties.text
+  for (const phrase of [
+    `${contract.upload.max_file_bytes / 2 ** 20} MiB`,
+    `${contract.upload.max_inline_text_bytes / 2 ** 10} KiB of UTF-8`,
+    `${contract.upload.link_seconds / 60} minutes`,
+    `${text.maxLength.toLocaleString('en-US')} characters`,
+  ]) {
+    assert.ok(body.includes(phrase), phrase)
+  }
+})
+
+test('the skill keeps sign-in in the browser and the upload code in its header', () => {
+  // section(skill, 'Keep sign-in in the browser') names the browser and says never to ask for, or put in chat, a
+  // 'password', 'cookie', 'token' or 'code'
+  const text = section(skill, 'Keep sign-in in the browser')
+  assert.match(text, /\bbrowser\b/)
+  const ask = /\bnever ask [^.]*\./i.exec(text)?.[0] ?? ''
+  const put = /\bnever put [^.]*\bchat\b[^.]*\./i.exec(text)?.[0] ?? ''
+  for (const secret of ['password', 'cookie', 'token', 'code']) {
+    assert.match(ask, new RegExp(`\\b${secret}\\b`), `never ask for a ${secret}`)
+    assert.match(put, new RegExp(`\\b${secret}\\b`), `never put a ${secret} in chat`)
+  }
+  // inOrder(that section, ['`code`', '`' + contract.upload.header + '`', '`url`', 'Sign in'])
+  inOrder(text, ['`code`', `\`${contract.upload.header}\``, '`url`', 'Sign in'])
+})
+
+test("the skill's name, description and length fit what the apps accept", () => {
+  // frontmatter name === 'mawsom'; the description contains 'Mawsom' and has at most 1024 characters;
+  // the body has at most 500 lines
+  // these checks don't prove that an app loads the skill; Task 7 and Task 10 do
+  const [, frontmatter] = FRONTMATTER.exec(skill)
+  const field = (key) => new RegExp(`^${key}: (.*)$`, 'm').exec(frontmatter)?.[1]
+  assert.equal(field('name'), 'mawsom')
+  assert.ok(field('description').includes('Mawsom'))
+  assert.ok(field('description').length <= 1024)
+  assert.ok(body.split('\n').length <= 500)
+})
+
+test("the skill's sign-in section names Mawsom's address and no app", () => {
+  // section(skill, 'Sign in') names readSource(root).serverUrl and the browser, and no name from APPS
+  const text = section(skill, 'Sign in')
+  assert.ok(text.includes(serverUrl))
+  assert.match(text, /\bbrowser\b/)
+  // so does the whole body: the packaged skill never depends on which apps are approved
+  for (const {name} of APPS) {
+    assert.ok(!text.toLowerCase().includes(name.toLowerCase()), name)
+    assert.ok(!body.toLowerCase().includes(name.toLowerCase()), name)
+  }
+})

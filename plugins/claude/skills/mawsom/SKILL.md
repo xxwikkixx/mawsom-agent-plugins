@@ -3,15 +3,89 @@ name: mawsom
 description: Manage Mawsom tickets. Use when the person mentions Mawsom, wants to turn a list of issues, a review or a report into Mawsom tickets, asks what Mawsom needs from them or "what's waiting on me in Mawsom?", or wants to answer Mawsom's questions, press Good enough, mark tickets ready to hand off, or attach a file to a ticket.
 ---
 
+# Mawsom tickets
+
+Mawsom plans software tickets. You act as the signed-in person, with their rights in each project. Mawsom takes minutes per ticket.
+
 ## The person decides
 
 The person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as "answer from the report", counts as telling you.
 
-Before you mark a ticket ready, wait for its plan and show its one-line summary. Then wait for the person's yes, unless they said to go ahead.
+Before you mark a ticket ready, wait for its plan. Show the person the plan's one-line summary. Then wait for their yes, unless they said to go ahead.
 
 If the plan's `out_of_date` is true, say so before you suggest marking the ticket ready or replanning it.
 
-Only maintainers, organization owners, and admins can mark a ticket ready. On `forbidden`, say so.
+Only maintainers, organization owners, and admins can mark a ticket ready. If `mark_ticket_ready` fails with `forbidden`, tell the person that their role can't mark tickets ready.
+
+## Turn a list of issues into tickets
+
+- If the person didn't name a project, call `list_projects` and ask the person which one to use. Before you say that a project doesn't exist, pass each `next_cursor` back as `cursor` until it is null.
+- If the project has more than one repository, ask the person which one to use.
+- To suggest a repository, run `git remote get-url origin` in the folder you're working in. Reduce that URL to `owner/repo`. Drop the scheme, any user name or token, the host, and a final `.git`. For example, `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git`, and `ssh://git@github.com/owner/repo` each become `owner/repo`. Never show or repeat the remote URL, because it can hold a token. Suggest the repository whose `full_name` is that `owner/repo`. If none matches, ask without a suggestion.
+- Before you create a ticket for an issue, look for a ticket in the chosen project that already tracks it. The `search` filter matches the text you give it as written. Call `list_tickets` with the project's `project_id` and the issue's title as `search`. Call it once more for each reference that the issue names, such as "Drop Fake 1.1", with that reference alone as `search`. Before you decide that an issue isn't tracked, pass each `next_cursor` back as `cursor` until it is null. Send an issue that is already tracked to its ticket with `send_ticket_message`, and create no ticket for it.
+- Show the person what you'll do: how many tickets you'll create, which issues go to existing tickets, and where open questions go. Then wait for their OK. Each ticket starts Mawsom's planning, which uses the organization's monthly AI allowance. There is no other limit on how many tickets you create. Don't merge or drop issues.
+- Call `create_ticket` once per numbered issue. Pass the issue's title as `title`, and the issue's text, as written, as `description`. Don't rewrite or pad it. Set `source` to where the issue came from, such as "Redwood Seed – Test Review Feedback (Rooter Sports)". Give each issue one stable `idempotency_key`, such as the review's name and the issue's number. Pass the chosen repository's `id` as `repository_id`.
+- If `create_ticket` fails with `ticket_deleted`, the person deleted the ticket that this key created. Create it again only if they ask, with a new `idempotency_key`.
+- Send a review's open questions for the development team to the matching ticket with `send_ticket_message`.
+- When the issues came from a document, offer to attach the document to the new tickets.
+- Tell the person which tickets Mawsom is still working on, and don't wait for them. For a ticket in `waiting_for_help`, read `get_ticket_status` and tell the person what its `recovery` says. Give its `state` and its `reason`. When the `reason` is `allowance`, also give the time in `until`, when the allowance renews.
+
+## Check back and answer
+
+- A ticket's `state` says who acts next. It is `needs_answers`, `being_worked_on`, `waiting_for_help`, `plan_ready`, `ready_to_hand_off`, or `stopped`, as the description of `list_tickets` defines them.
+- When the person asks what's waiting on them, call `list_tickets` twice with `mine` set to true. Pass the `state` `needs_answers` in one call and `plan_ready` in the other. For each call, pass each `next_cursor` back as `cursor`, with the same filters, until it is null.
+- Call `get_ticket_status` for each ticket just before you ask the person about it. Group Mawsom's questions by ticket, with each question's `suggested_answer` and `choices`.
+- Don't ask the person about a question whose `stale` is true, because it changed after Mawsom asked it. Call `refresh_ticket_questions` for that ticket instead. Mawsom replies later. After Mawsom's reply, read `get_ticket_status` again and ask the person about the new question. If the ticket has no stale question, `refresh_ticket_questions` changes nothing.
+- Ask the person how to answer, or follow a standing direction they gave.
+- Send each answer with `send_ticket_message`. Pass the question's `id` as `question_id` and its `version` as `question_version`. Pass both or neither. If `send_ticket_message` fails with `stale_question`, read the status again and ask the person about the changed question. Don't send their earlier answer to it.
+- Send anything else that the person wants Mawsom to know with `send_ticket_message`. Send text longer than 20,000 characters, or text that the server refuses as too large, as a file instead. Use `attach_text` for up to 16 KiB, and `create_upload_link` above that. Use a new `idempotency_key` for each message or decision, and reuse one only to retry the same call.
+- An error with code `busy` means that Mawsom was busy with that ticket. Retry the same call after a moment, with the same arguments and the same `idempotency_key`, at most twice. If it fails with `busy` again, tell the person.
+- Call `press_good_enough` for each ticket that the person names, one or all. Pass the `pass_token` from that ticket's latest `get_ticket_status`. If the call's response is lost, make the same call once more with the same `idempotency_key` and the same `pass_token`. Success means that the decision landed. If the `pass_token` has changed, read the status again and ask the person. An error with code `stale_pass` means that the pass changed and nothing was saved, so read the status again and ask the person.
+- Pass `mark_ticket_ready` the `revision_hash` of the plan that the person saw, as `plan_revision_hash`. An error with code `conflict` changes nothing, and its message says why. Read `get_ticket_status` to tell the reasons apart:
+  - If `plan.revision_hash` isn't the hash you passed, the plan changed after the person saw it. Show them the new summary before you try again.
+  - If the message asks for a repository, the plan was written without one. When `repository` is null, ask the person which of the project's repositories in `list_projects` to use. Call `set_ticket_repository` only after they choose. Whether or not you set the repository, replan only when the person agrees.
+  - For any other conflict, tell the person what the message says.
+- When a ticket is `stopped`, read `get_ticket_status` and tell the person why. The reason is its `planning_failure`, or a plan whose `out_of_date` is true.
+- For a ticket in `ready_to_hand_off`, call `get_ticket` for the ready brief.
+
+## Repository and replanning
+
+- When the person asks to set a ticket's repository, call `set_ticket_repository`. Then read `get_ticket_status`, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.
+- A repository that the person picks because you asked, after `mark_ticket_ready` failed with `conflict`, isn't a request to replan. Ask them before you replan.
+- Other new information doesn't change an existing plan until a replan. A replan uses the AI allowance, so call `replan_ticket` only when the person agrees.
+- Pass `replan_ticket` the `pass_token` from the latest `get_ticket_status`, and a new `idempotency_key` for each replan. If the call's response is lost, make the same call once more with the same `idempotency_key` and the same `pass_token`. Success means that the replan landed. If the `pass_token` has changed, or the call fails with `stale_pass`, read the status again and ask the person.
+
+## Attach files
+
+- Mawsom takes text, Markdown, PDF, DOCX, PNG, JPEG, and WebP files of up to 20 MiB each, from contributors and maintainers.
+- Call `create_upload_link`, and run the `command` that it returns within 10 minutes. Before you run it, replace `<file>` with `@` and the file's path, written as one word quoted for your shell. Never use the raw path. For example, write `'@/home/me/Review Notes.md'` in bash, zsh, or PowerShell. Inside single quotes, write a `'` in the path as `'\''` in bash or zsh, or as `''` in PowerShell.
+- On Windows, write `curl.exe` in place of `curl`. In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`.
+- On curl older than 7.76, write `--fail` in place of `--fail-with-body`. With `--fail`, curl shows only the HTTP status of a failed upload, so call `list_ticket_files` after any failure.
+- You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`.
+- Send text of up to 16 KiB of UTF-8 through `attach_text` instead, as a `.txt`, `.md`, or `.markdown` file. The same file name and text sent again return the file already attached.
+- After an upload error, act on its code:
+  - On `upload_link_expired`, call `create_upload_link` again.
+  - On `upload_link_used`, or no response at all, call `list_ticket_files` first, and get a new link only if the file isn't there.
+  - On `upload_in_progress`, the link's first upload is still running. Wait for it to end, then call `list_ticket_files`. Don't get a new link while it runs. If the file isn't there, run the same command again.
+  - On `busy` or `upload_timeout`, run the same command again after a moment, at most twice.
+  - On `forbidden`, `not_found`, `upload_link_invalid`, `ticket_locked`, or any other code, stop and tell the person what the error says.
+- A file added to a ticket that has a plan makes the plan out of date. Say so, and replan only when the person agrees.
+
+## What you can't do
+
+- You can't delete tickets, messages, or files.
+- You can't change a ticket's title or description directly. Send the change with `send_ticket_message` instead.
+- A ticket whose `locked` is true is read-only, because the GitHub source of its repository was deleted. Every change to it fails with `ticket_locked`, so don't ask the person to act on it.
+- A project whose `archived` is true is read-only. Every change in it fails with `conflict`.
+
+## Keep sign-in in the browser
+
+- The person signs in only in the browser window that their app opens.
+- Never ask the person for a password, cookie, token, or sign-in code.
+- Never put a password, cookie, token, or code in chat, a file, a guide, or a log.
+- The `code` from `create_upload_link` is a one-time credential. Send it only in the `Mawsom-Upload-Code` header of the upload to the link's `url`.
+- Send the `code` only when the link's `url` has the same origin as the address that the **Sign in** section names. The same origin means the same scheme, host, and port. Uploads go to `/api/mcp/uploads/` on that origin, not to `/mcp`.
+- Never show the `code`, write it down, or send it anywhere else.
 
 ## Sign in
 

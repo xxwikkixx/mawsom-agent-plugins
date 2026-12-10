@@ -1,0 +1,2326 @@
+{
+  "mawsom_sha": "73c623d1e699065a631f32e81f54bc9af92b40e9",
+  "server": {
+    "name": "Mawsom",
+    "version": "0.3.0"
+  },
+  "instructions": "Mawsom plans software tickets. You act as the signed-in person, with their rights in each project.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you. Before you mark a ticket ready, wait for its plan and show the person its one-line summary, unless they told you to go ahead.\n\nTo turn a list of issues into tickets:\n1. If the person didn't name a project, call list_projects and ask which one.\n2. If the project has more than one repository, ask which one to use. Suggest the one that matches the git remote of the folder you're working in.\n3. Call list_tickets with a search for each issue. An issue that is already tracked goes to that ticket with send_ticket_message instead of becoming a new ticket.\n4. Show the tickets you'll create and how many there are, then wait for the person's OK. Each ticket starts Mawsom's planning, which uses the organization's monthly AI allowance.\n5. Create one ticket per numbered issue. Use the issue's text as written for the description, and say where it came from in source. Don't rewrite or pad the issue.\n6. Send a review's open questions for the development team to the matching ticket with send_ticket_message.\n\nMawsom takes minutes per ticket, so don't wait for it. Tell the person which tickets are still being worked on. A ticket in state waiting_for_help waits for something Mawsom can't do alone, so read its status and tell the person what its recovery says. When they ask what's waiting on them, call list_tickets with mine set, once with state needs_answers and once with state plan_ready, and group Mawsom's questions by ticket. A ticket marked locked is read-only because the GitHub source of its repository was deleted, so don't ask the person to act on it.\n\nCall get_ticket_status for a ticket just before you ask the person about it. Don't ask about a question marked stale, which changed after Mawsom asked it. Call refresh_ticket_questions instead, then read the status again after Mawsom's reply. If send_ticket_message answers stale_question, read the status again and ask the person about the changed question, rather than sending their earlier answer to it. If the plan is out of date, say so before you suggest marking it ready or replanning. Pass press_good_enough and replan_ticket the pass_token you read from get_ticket_status. If either one loses its response, call it once more with the same idempotency_key and pass_token. Success means it landed, and stale_pass means the pass changed, so read the status again and ask the person. An error with code busy means Mawsom was busy with this ticket, so retry the same call, with the same arguments and key, after a moment, at most twice.\n\nTo attach a file, call create_upload_link and run the command it returns, after replacing <file> with @ and the file's path, written as one word quoted for your shell. Send short text with attach_text. If an upload fails, create_upload_link's description says what to do for each error. A new file makes an existing plan out of date. Replan only when the person agrees, because a replan uses the AI allowance.\n\nYou can't delete tickets or files.",
+  "person_decides": "The person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+  "tools": [
+    {
+      "name": "get_ticket",
+      "description": "Retrieve an exact ticket by full ID, unique WI reference or service URL.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "reference": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "get_ticketArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "HandoffReference": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "ticket",
+                  "source"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "title": "HandoffReference",
+            "type": "object"
+          },
+          "OriginalApprovalBasis": {
+            "additionalProperties": false,
+            "properties": {
+              "approval_id": {
+                "title": "Approval Id",
+                "type": "string"
+              },
+              "proposal_id": {
+                "title": "Proposal Id",
+                "type": "string"
+              },
+              "proposal_hash": {
+                "title": "Proposal Hash",
+                "type": "string"
+              }
+            },
+            "required": [
+              "approval_id",
+              "proposal_id",
+              "proposal_hash"
+            ],
+            "title": "OriginalApprovalBasis",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "revision_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Hash"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_ready",
+                  "revision_changed",
+                  "request_changed",
+                  "source_unavailable",
+                  "repository_unavailable",
+                  "legacy_pull_request",
+                  "too_large",
+                  "update_pending",
+                  "update_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "readiness_basis": {
+            "enum": [
+              "none",
+              "human_approval",
+              "mcp_carried"
+            ],
+            "title": "Readiness Basis",
+            "type": "string"
+          },
+          "original_approval": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OriginalApprovalBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "references": {
+            "items": {
+              "$ref": "#/$defs/HandoffReference"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brief"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "project_id",
+          "revision_id",
+          "revision_hash",
+          "ready",
+          "reason",
+          "readiness_basis",
+          "original_approval",
+          "references",
+          "brief"
+        ],
+        "title": "McpTicketResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "record_ticket_clarification",
+      "description": "Save an attributed answer/requirement for the exact ready revision; poll its operation.\n\nRepeat the same key, parent and text after a failed attempt to retry the saved operation.\nAcknowledged pending work is durable; pending/failed updates withhold the previous brief.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "$defs": {
+          "TicketClarification": {
+            "additionalProperties": false,
+            "description": "Exact human submission, not a model response or a general ticket mutation.",
+            "properties": {
+              "question": {
+                "anyOf": [
+                  {
+                    "maxLength": 2000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Question"
+              },
+              "answer": {
+                "anyOf": [
+                  {
+                    "maxLength": 6000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Answer"
+              },
+              "requirement": {
+                "anyOf": [
+                  {
+                    "maxLength": 6000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Requirement"
+              }
+            },
+            "title": "TicketClarification",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "ticket_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "expected_revision_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Expected Revision Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "clarification": {
+            "$ref": "#/$defs/TicketClarification"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "expected_revision_id",
+          "idempotency_key",
+          "clarification"
+        ],
+        "title": "record_ticket_clarificationArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "pending",
+              "completed",
+              "failed",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "model_unavailable",
+                  "budget_exhausted",
+                  "invalid_output",
+                  "access_changed",
+                  "source_changed",
+                  "stale_parent",
+                  "superseded",
+                  "execution_lost",
+                  "flagged_text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          }
+        },
+        "required": [
+          "status",
+          "operation_id",
+          "revision_id",
+          "failure_code"
+        ],
+        "title": "AmendmentResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_ticket_update",
+      "description": "Poll only this actor/client/original consent's operation under current amendment access.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "operation_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Operation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id"
+        ],
+        "title": "get_ticket_updateArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "pending",
+              "completed",
+              "failed",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "model_unavailable",
+                  "budget_exhausted",
+                  "invalid_output",
+                  "access_changed",
+                  "source_changed",
+                  "stale_parent",
+                  "superseded",
+                  "execution_lost",
+                  "flagged_text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          }
+        },
+        "required": [
+          "status",
+          "operation_id",
+          "revision_id",
+          "failure_code"
+        ],
+        "title": "AmendmentResult",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_projects",
+      "description": "List the projects the person can open, newest first, with their role in each.\n\nThe role decides what the person can do. Viewers read. Contributors and maintainers create\nand update tickets. Only maintainers mark tickets ready, and the organization's owners and\nadmins act as maintainers. An archived project is read-only. A project's repositories are\nthe choices for create_ticket and set_ticket_repository. When next_cursor isn't null, pass\nit as cursor to get the next page.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "list_projectsArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "ProjectView": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "organization": {
+                "title": "Organization",
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "owner",
+                  "admin",
+                  "maintainer",
+                  "contributor",
+                  "viewer"
+                ],
+                "title": "Role",
+                "type": "string"
+              },
+              "archived": {
+                "title": "Archived",
+                "type": "boolean"
+              },
+              "repositories": {
+                "items": {
+                  "$ref": "#/$defs/RepositoryRef"
+                },
+                "title": "Repositories",
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "organization",
+              "role",
+              "archived",
+              "repositories"
+            ],
+            "title": "ProjectView",
+            "type": "object"
+          },
+          "RepositoryRef": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "full_name": {
+                "title": "Full Name",
+                "type": "string"
+              },
+              "default_branch": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Default Branch"
+              }
+            },
+            "required": [
+              "id",
+              "full_name",
+              "default_branch"
+            ],
+            "title": "RepositoryRef",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "projects": {
+            "items": {
+              "$ref": "#/$defs/ProjectView"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "projects",
+          "next_cursor"
+        ],
+        "title": "ProjectList",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_tickets",
+      "description": "List tickets, newest first, in one project or in every project the person can open.\n\nA ticket's state says who acts next.\n- needs_answers means Mawsom asked a question that waits on the person.\n- being_worked_on means Mawsom is replying, planning or updating the ticket.\n- waiting_for_help means Mawsom's work waits for something it can't do alone, such as\n  access for the person who started it or the AI allowance. get_ticket_status says what.\n- plan_ready means a plan waits for the person's review.\n- ready_to_hand_off means the plan is marked ready for the development team.\n- stopped means Mawsom isn't working on it and has nothing for the person to answer or\n  review, as after a failed pass or update, or once the plan went out of date.\n  get_ticket_status says why.\n\nA ticket marked locked is read-only because the GitHub source of its repository was\ndeleted. Don't ask the person to act on it.\n\nsearch finds issues that are already tracked, by title, description, WI- reference or Jira\nkey. mine keeps the tickets the person created or owns. With state needs_answers or\nplan_ready, it answers \"what's waiting on me\". When next_cursor isn't null, pass it as\ncursor, with the same filters, to get the next page.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Project Id"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "needs_answers",
+                  "being_worked_on",
+                  "waiting_for_help",
+                  "plan_ready",
+                  "ready_to_hand_off",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State"
+          },
+          "search": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Search",
+            "type": "string"
+          },
+          "mine": {
+            "default": false,
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 25,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "list_ticketsArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "TicketSummary": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "reference": {
+                "title": "Reference",
+                "type": "string"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
+              },
+              "project_id": {
+                "title": "Project Id",
+                "type": "string"
+              },
+              "title": {
+                "title": "Title",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "needs_answers",
+                  "being_worked_on",
+                  "waiting_for_help",
+                  "plan_ready",
+                  "ready_to_hand_off",
+                  "stopped"
+                ],
+                "title": "State",
+                "type": "string"
+              },
+              "locked": {
+                "title": "Locked",
+                "type": "boolean"
+              },
+              "updated_at": {
+                "format": "date-time",
+                "title": "Updated At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "reference",
+              "url",
+              "project_id",
+              "title",
+              "state",
+              "locked",
+              "updated_at"
+            ],
+            "title": "TicketSummary",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "tickets": {
+            "items": {
+              "$ref": "#/$defs/TicketSummary"
+            },
+            "title": "Tickets",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "tickets",
+          "next_cursor"
+        ],
+        "title": "TicketList",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_ticket_status",
+      "description": "Show a ticket's state, Mawsom's open questions with their suggested answers and choices,\nthe recent chat, and the plan's summary. For the brief of a ticket that is ready to hand\noff, call get_ticket.\n\nA question marked stale changed, or a source behind it changed, after Mawsom asked it. Don't\nput it to the person. Call refresh_ticket_questions, then read the status again after\nMawsom's reply. When locked is true, the ticket is read-only because the GitHub\nsource that lock names was deleted. It still reads as before, and every change answers\nticket_locked.\n\npass_token names the ticket's planning pass as it stands: the pass and its phase. It changes\nwhen Mawsom starts a new pass or the pass changes phase, never repeats, and is null before\nthe first pass. Messages and answers don't change it. Pass it to press_good_enough or\nreplan_ticket, and pass the same token again if you retry a call whose response was lost.\n\nplanning_phase is the pass's phase: collecting while Mawsom gathers context, planning while\nit writes the plan, then complete, stopped, failed or superseded. recovery is null unless\nsomething holds up Mawsom's work. Then tell the person what it says.\n- retrying: Mawsom tries again by itself. With reason source_lost, it goes on without a\n  source it lost access to.\n- waiting for access: the person who started the work can no longer change the ticket. It\n  goes on when their access is back, or when someone who can change the ticket replans it.\n- waiting for allowance: this month's AI allowance is used up. It goes on by itself at\n  until, or sooner if an owner or admin raises the allowance.\n- waiting for allowance_too_small: it needs more than the whole monthly allowance, and goes\n  on once an owner or admin raises it.\n- waiting for fix: Mawsom's team was alerted, and it goes on once they fix it.\n\nticket_id takes the ticket's full ID, its WI- reference, or its URL.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id"
+        ],
+        "title": "get_ticket_statusArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "ChatMessage": {
+            "additionalProperties": false,
+            "properties": {
+              "author": {
+                "title": "Author",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "sent_at": {
+                "format": "date-time",
+                "title": "Sent At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "author",
+              "text",
+              "sent_at"
+            ],
+            "title": "ChatMessage",
+            "type": "object"
+          },
+          "OpenQuestion": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "choices": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Choices",
+                "type": "array"
+              },
+              "suggested_answer": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Suggested Answer"
+              },
+              "blocking": {
+                "title": "Blocking",
+                "type": "boolean"
+              },
+              "version": {
+                "title": "Version",
+                "type": "string"
+              },
+              "stale": {
+                "title": "Stale",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "text",
+              "choices",
+              "suggested_answer",
+              "blocking",
+              "version",
+              "stale"
+            ],
+            "title": "OpenQuestion",
+            "type": "object"
+          },
+          "PlanView": {
+            "additionalProperties": false,
+            "properties": {
+              "version": {
+                "title": "Version",
+                "type": "integer"
+              },
+              "revision_hash": {
+                "title": "Revision Hash",
+                "type": "string"
+              },
+              "summary": {
+                "title": "Summary",
+                "type": "string"
+              },
+              "missing": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Missing",
+                "type": "array"
+              },
+              "marked_ready": {
+                "title": "Marked Ready",
+                "type": "boolean"
+              },
+              "out_of_date": {
+                "title": "Out Of Date",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "version",
+              "revision_hash",
+              "summary",
+              "missing",
+              "marked_ready",
+              "out_of_date"
+            ],
+            "title": "PlanView",
+            "type": "object"
+          },
+          "RepositoryRef": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "full_name": {
+                "title": "Full Name",
+                "type": "string"
+              },
+              "default_branch": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Default Branch"
+              }
+            },
+            "required": [
+              "id",
+              "full_name",
+              "default_branch"
+            ],
+            "title": "RepositoryRef",
+            "type": "object"
+          },
+          "TicketLockView": {
+            "additionalProperties": false,
+            "properties": {
+              "source_name": {
+                "title": "Source Name",
+                "type": "string"
+              },
+              "repository_full_name": {
+                "title": "Repository Full Name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source_name",
+              "repository_full_name"
+            ],
+            "title": "TicketLockView",
+            "type": "object"
+          },
+          "WorkRecovery": {
+            "additionalProperties": false,
+            "description": "What holds up Mawsom's work on the ticket, as the ticket page's note says.",
+            "properties": {
+              "state": {
+                "enum": [
+                  "retrying",
+                  "waiting"
+                ],
+                "title": "State",
+                "type": "string"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "source_lost",
+                      "allowance",
+                      "allowance_too_small",
+                      "access",
+                      "fix"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Reason"
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Until"
+              }
+            },
+            "required": [
+              "state",
+              "reason",
+              "until"
+            ],
+            "title": "WorkRecovery",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RepositoryRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/$defs/OpenQuestion"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/$defs/ChatMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PlanView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pass_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Token"
+          },
+          "planning_phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "collecting",
+                  "planning",
+                  "complete",
+                  "stopped",
+                  "failed",
+                  "superseded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Phase"
+          },
+          "planning_failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ai_unavailable",
+                  "checks_failed",
+                  "allowance",
+                  "changed",
+                  "access",
+                  "flagged_text",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Failure"
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WorkRecovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "brief_available": {
+            "title": "Brief Available",
+            "type": "boolean"
+          },
+          "brief_unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_ready",
+                  "revision_changed",
+                  "request_changed",
+                  "source_unavailable",
+                  "repository_unavailable",
+                  "legacy_pull_request",
+                  "too_large",
+                  "update_pending",
+                  "update_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brief Unavailable Reason"
+          },
+          "lock": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TicketLockView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at",
+          "description",
+          "repository",
+          "questions",
+          "messages",
+          "plan",
+          "pass_token",
+          "planning_phase",
+          "planning_failure",
+          "recovery",
+          "brief_available",
+          "brief_unavailable_reason",
+          "lock"
+        ],
+        "title": "TicketStatus",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "create_ticket",
+      "description": "Create one ticket and start Mawsom's planning, which uses the monthly AI allowance.\n\nCreate only tickets the person agreed to. Pass the issue's text as written, and where it came\nfrom in source. Use one key per issue. The same key and text return the same ticket. If the\nperson deleted that ticket, the same key answers ticket_deleted and creates nothing. Create\nit again only if the person asks, with a new key. Pass repository_id when the project has\nmore than one repository.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "repository_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Repository Id"
+          }
+        },
+        "required": [
+          "project_id",
+          "title",
+          "description",
+          "idempotency_key"
+        ],
+        "title": "create_ticketArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "send_ticket_message",
+      "description": "Send a message to the ticket's chat. It goes in as the person, exactly as typed on the\nwebsite: answers to Mawsom's questions or other context.\n\nTo answer one question, pass its id and version from get_ticket_status as question_id and\nquestion_version, both or neither. Don't answer a question marked stale. After\nstale_question, read the status again and ask the person about the changed question. Don't\nresend their earlier answer without their direction.\n\nText longer than 20,000 characters, or text the server refuses as too large, goes as a file,\nthrough attach_text for up to 16 KiB and create_upload_link otherwise.\n\nThe tool returns at once, and Mawsom replies later. Use a new idempotency_key for each\nmessage or decision, and reuse one only to retry the same call.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Question Id"
+          },
+          "question_version": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Question Version"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "text",
+          "idempotency_key"
+        ],
+        "title": "send_ticket_messageArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "press_good_enough",
+      "description": "Press Good enough on the ticket's planning pass. Mawsom stops asking, keeps the open\nquestions as assumptions and writes the plan.\n\nPass the pass_token you read from get_ticket_status, and a new idempotency_key for each\ndecision. If the response is lost, call this once more with the same idempotency_key and\npass_token. Success means the call landed. An answer of stale_pass means Mawsom started a\nnew pass or the pass changed phase, and nothing was saved, so read the status again and ask\nthe person.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "pass_token": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Token"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "pass_token",
+          "idempotency_key"
+        ],
+        "title": "press_good_enoughArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "refresh_ticket_questions",
+      "description": "Ask Mawsom to replace the ticket's stale questions, as the ticket page does when it shows\none. A question is stale when a source behind it changed after Mawsom asked it, such as a\nfile added to the ticket. Mawsom replies later, and the answers already given stay. Read\nget_ticket_status again after its reply. With no stale question, the call changes nothing.\n\nticket_id takes the ticket's full ID, its WI- reference, or its URL.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id"
+        ],
+        "title": "refresh_ticket_questionsArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "mark_ticket_ready",
+      "description": "Mark the ticket ready to hand off by approving the plan revision the person saw. Pass the\nplan.revision_hash that get_ticket_status showed. Only maintainers, and the organization's\nowners and admins, can mark a ticket ready.\n\nShow the person the plan's one-line summary first, unless they said to go ahead. If\nplan.out_of_date is true, say so before you suggest marking it ready.\n\nAn answer of conflict changes nothing, and its message says why. Read get_ticket_status to\ntell the reasons apart. If plan.revision_hash isn't the hash you passed, the plan changed\nafter the person saw it, so show them the new summary before you try again. If the message\nasks for a repository, the plan was written without one. When repository is null, ask the\nperson which of the project's repositories in list_projects to use, and call\nset_ticket_repository only after they choose. Either way, replan only when the person\nagrees. For any other conflict, tell the person what the message says.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "plan_revision_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Plan Revision Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "plan_revision_hash"
+        ],
+        "title": "mark_ticket_readyArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "replan_ticket",
+      "description": "Start a new planning pass for the ticket, as Replan on the ticket page does. Mawsom gathers\nthe ticket's context again, and it may ask new questions before it writes the plan. A replan\nwhile Mawsom writes a plan starts that plan over. A replan while Mawsom gathers context keeps\nthat pass. A replan uses the organization's AI allowance, so call it only when the person\nagrees.\n\nPass the pass_token you read from get_ticket_status, and a new idempotency_key for each\nreplan. If the response is lost, call this once more with the same idempotency_key and\npass_token. Success means the call landed. An answer of stale_pass means Mawsom started a\nnew pass or the pass changed phase, and the call changed nothing, so read the status again\nand ask the person.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "pass_token": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Token"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "pass_token",
+          "idempotency_key"
+        ],
+        "title": "replan_ticketArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "set_ticket_repository",
+      "description": "Set the ticket's repository, as the ticket page does. Pass the id of a repository that\nlist_projects lists for the ticket's project. Setting the repository the ticket already has\nchanges nothing.\n\nA new repository makes an existing plan out of date, so a ticket with a plan then needs\nreplan_ticket.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "repository_id": {
+            "maxLength": 36,
+            "minLength": 1,
+            "title": "Repository Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "repository_id"
+        ],
+        "title": "set_ticket_repositoryArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_answers",
+              "being_worked_on",
+              "waiting_for_help",
+              "plan_ready",
+              "ready_to_hand_off",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "url",
+          "project_id",
+          "title",
+          "state",
+          "locked",
+          "updated_at"
+        ],
+        "title": "TicketSummary",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "create_upload_link",
+      "description": "Get a one-time link that attaches one file to a ticket.\n\nRun command within 10 minutes, with curl.exe on Windows. First replace <file> with @ and the\nfile's local path, written as one word quoted for your shell, never the raw path: for\nexample '@/home/me/Review Notes.md' in bash, zsh or PowerShell. Inside single quotes, write\na ' in the path as '\\'' in bash or zsh, or as '' in PowerShell. Or send the file yourself:\nPOST its bytes to url with code in the Mawsom-Upload-Code header and the Content-Type\napplication/octet-stream. Once the upload starts, it has time for slow connections.\n\nOn curl older than 7.76, write --fail in place of --fail-with-body. curl then shows only the\nHTTP status of a failed upload, so call list_ticket_files first after any failure. Otherwise\nthe error's code says what to do.\n- upload_link_expired: call create_upload_link again.\n- upload_link_used, or no response at all: call list_ticket_files first, and get a new link\n  only if the file isn't there.\n- upload_in_progress: the link's first upload is still running. Wait for it to end, then\n  call list_ticket_files. Don't get a new link while it runs. If the file isn't there, run\n  the same command again.\n- busy or upload_timeout: run the same command again after a moment, at most twice.\n- forbidden, not_found, upload_link_invalid, ticket_locked, or any other code: stop, and\n  tell the person what the error says.\n\nA file added to a ticket that has a plan marks the plan out of date. Replan only when the\nperson agrees.\n\nfilename is the name the ticket shows, ending in .txt, .md, .markdown, .pdf, .docx, .png,\n.jpg, .jpeg or .webp. ticket_id takes the ticket's full ID, its WI- reference, or its URL.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "filename"
+        ],
+        "title": "create_upload_linkArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "max_bytes": {
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "code",
+          "expires_at",
+          "max_bytes",
+          "command"
+        ],
+        "title": "UploadLink",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "attach_text",
+      "description": "Attach short text to a ticket as a .txt, .md or .markdown file. text holds at most 16 KiB\nof UTF-8, with no control characters other than tab, line feed and carriage return. Longer\ntext, or any other file, goes through create_upload_link.\n\nThe same filename and text sent again return the file already attached, and Mawsom reads it\nagain if reading it failed. A file added to a ticket that has a plan marks the plan out of\ndate. Replan only when the person agrees.\n\nticket_id takes the ticket's full ID, its WI- reference, or its URL.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 16384,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "filename",
+          "text"
+        ],
+        "title": "attach_textArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "size_bytes",
+          "status",
+          "error",
+          "added_at"
+        ],
+        "title": "TicketFile",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_ticket_files",
+      "description": "List a ticket's files, newest first, with each file's reading status: queued or running\nwhile Mawsom reads it, ready once planning can use it, or failed with the reason in error.\nPass next_cursor back as cursor for older files.\n\nticket_id takes the ticket's full ID, its WI- reference, or its URL.\n\nThe person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as \"answer from the report\", counts as telling you.",
+      "inputSchema": {
+        "properties": {
+          "ticket_id": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Ticket Id",
+            "type": "string"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ticket_id"
+        ],
+        "title": "list_ticket_filesArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "$defs": {
+          "TicketFile": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "size_bytes": {
+                "title": "Size Bytes",
+                "type": "integer"
+              },
+              "status": {
+                "enum": [
+                  "queued",
+                  "running",
+                  "ready",
+                  "failed"
+                ],
+                "title": "Status",
+                "type": "string"
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Error"
+              },
+              "added_at": {
+                "format": "date-time",
+                "title": "Added At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "filename",
+              "size_bytes",
+              "status",
+              "error",
+              "added_at"
+            ],
+            "title": "TicketFile",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/$defs/TicketFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "files",
+          "next_cursor"
+        ],
+        "title": "TicketFiles",
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    }
+  ],
+  "error_codes": [
+    "account_email_change_incomplete",
+    "account_unavailable",
+    "ambiguous_reference",
+    "attachment_too_large",
+    "attachments_unavailable",
+    "busy",
+    "configuration",
+    "conflict",
+    "connection_inactive",
+    "credential_error",
+    "cross_site_request",
+    "csrf_failed",
+    "empty_attachment",
+    "empty_message",
+    "forbidden",
+    "free",
+    "grammar_unavailable",
+    "identity_unavailable",
+    "image_provider_unavailable",
+    "installation_required",
+    "invalid_cloud_site",
+    "invalid_config",
+    "invalid_filename",
+    "invalid_job_scope",
+    "invalid_owner",
+    "invalid_proposal",
+    "invalid_provider",
+    "invalid_reference",
+    "invalid_repository",
+    "invalid_request",
+    "invalid_scope",
+    "model_budget_exhausted",
+    "model_capacity",
+    "model_input_limit",
+    "model_invalid_output",
+    "model_setup_required",
+    "not_found",
+    "private_channel_unsupported",
+    "project_required",
+    "provider_error",
+    "rate_limited",
+    "repository_forbidden",
+    "repository_not_allowed",
+    "repository_scope_mismatch",
+    "resource_capacity",
+    "setup_required",
+    "stale_pass",
+    "stale_question",
+    "ticket_deleted",
+    "ticket_locked",
+    "unauthenticated",
+    "unavailable",
+    "unsupported_attachment",
+    "upload_in_progress",
+    "upload_link_expired",
+    "upload_link_invalid",
+    "upload_link_used",
+    "upload_timeout",
+    "usage_accounting_failed",
+    "verification_required",
+    "wrong_provider"
+  ],
+  "guided_error_codes": [
+    "busy",
+    "conflict",
+    "forbidden",
+    "not_found",
+    "stale_pass",
+    "stale_question",
+    "ticket_deleted",
+    "ticket_locked",
+    "upload_in_progress",
+    "upload_link_expired",
+    "upload_link_invalid",
+    "upload_link_used",
+    "upload_timeout"
+  ],
+  "upload": {
+    "header": "Mawsom-Upload-Code",
+    "command": "curl --fail-with-body --silent --show-error -X POST -H \"Mawsom-Upload-Code: {code}\" -H \"Content-Type: application/octet-stream\" --data-binary <file> \"{url}\"",
+    "link_seconds": 600,
+    "idle_seconds": 60,
+    "max_file_bytes": 20971520,
+    "max_inline_text_bytes": 16384,
+    "extensions": [
+      ".txt",
+      ".md",
+      ".markdown",
+      ".pdf",
+      ".docx",
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp"
+    ]
+  }
+}
