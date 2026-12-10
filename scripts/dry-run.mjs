@@ -1,16 +1,16 @@
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs'
 import {delimiter, isAbsolute, join, relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {readSource, render} from './build.mjs'
-import {withoutGitVariables} from './git-env.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const GITHUB = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
 const SHA = /^[0-9a-f]{40}$/
 const TIMEOUT = 5 * 60 * 1000
+// What a CLI may run besides node and itself. gh isn't here, so no CLI can ask it for the person's GitHub token.
+const TOOLS = ['git', 'sh']
 
 export const PINNED = Object.freeze({copilot: '1.0.121', claude: '2.1.337', codex: '0.174.0'})
 
@@ -176,33 +176,66 @@ function expected(dir) {
   return {...source, skill: files.get(`plugins/agent-plugins/skills/${source.name}/SKILL.md`)}
 }
 
-function session(app, root, bin, preregister) {
-  const dir = join(root, app.cli)
-  const [home, vendor, work] = ['home', 'vendor', 'work'].map((name) => join(dir, name))
-  for (const folder of [home, vendor, work]) mkdirSync(folder, {recursive: true})
-  const env = {
-    PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
-    HOME: home,
-    [app.home]: vendor,
-    // A bus address with no socket keeps gh and the CLIs out of the desktop keyring, which holds a person's sign-ins.
-    DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(home, 'no-bus')}`,
+const which = (name) => (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).map((dir) => join(dir, name)).find(runnable)
+
+function runnable(path) {
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  } catch {
+    return false
   }
+}
+
+// The environment of each process the dry run starts, built from nothing: its own home and temporary folder, an empty
+// git config, no terminal prompt, and a PATH of links to the named tools only. A session bus address with no socket
+// keeps gh and the CLIs out of the desktop keyring.
+function sandbox(dir, tools) {
+  const [home, tmp, bin] = ['home', 'tmp', 'bin'].map((name) => join(dir, name))
+  for (const folder of [home, tmp, bin]) mkdirSync(folder, {recursive: true})
+  for (const [name, path] of Object.entries(tools)) if (path !== undefined) symlinkSync(path, join(bin, name))
+  writeFileSync(join(home, '.gitconfig'), '')
+  const env = {
+    PATH: bin,
+    HOME: home,
+    TMPDIR: tmp,
+    DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(home, 'no-bus')}`,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
+    GIT_TERMINAL_PROMPT: '0',
+  }
+  return {bin, env}
+}
+
+function session(app, root, preregister) {
+  const path = which(app.cli)
+  if (path === undefined) return {...app, version: null}
+  const dir = join(root, app.cli)
+  const [vendor, work] = ['vendor', 'work'].map((name) => join(dir, name))
+  for (const folder of [vendor, work]) mkdirSync(folder, {recursive: true})
+  // The CLIs' Node launchers run on this Node, because a version manager's node shim reads its setup from the real home.
+  const tools = {node: process.execPath, [app.cli]: path, ...Object.fromEntries(TOOLS.map((tool) => [tool, which(tool)]))}
+  const {bin, env} = sandbox(dir, tools)
   const run = (args) => {
-    const result = spawnSync(app.cli, args, {cwd: work, env, encoding: 'utf8', input: '', timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024})
+    const result = spawnSync(join(bin, app.cli), args, {cwd: work, env: {...env, [app.home]: vendor}, encoding: 'utf8', input: '', timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024})
     return {args, line: [app.cli, ...args].join(' '), status: result.status, signal: result.signal, error: result.error, stdout: result.stdout ?? '', stderr: result.stderr ?? ''}
   }
   const version = run(['--version'])
-  if (version.error?.code === 'ENOENT') return {...app, version: null}
   return {...app, run, vendor, preregister, version: /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(version.stdout)?.[0] ?? 'unknown', broken: failed(version)}
 }
 
-function git(args, cwd) {
-  const run = spawnSync('git', args, {cwd, env: {...withoutGitVariables(process.env), GIT_TERMINAL_PROMPT: '0'}, encoding: 'utf8', input: '', timeout: TIMEOUT})
-  if (run.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${lastLine(run.stderr ?? '') ?? run.error?.message ?? `exit ${run.status}`}`)
-  return run.stdout
+function gitIn(root) {
+  const path = which('git')
+  if (path === undefined) throw new Error("an owner/repo source needs git, and git isn't on PATH")
+  const {bin, env} = sandbox(join(root, 'git'), {git: path})
+  return (args, cwd) => {
+    const run = spawnSync(join(bin, 'git'), args, {cwd, env, encoding: 'utf8', input: '', timeout: TIMEOUT})
+    if (run.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${lastLine(run.stderr ?? '') ?? run.error?.message ?? `exit ${run.status}`}`)
+    return run.stdout
+  }
 }
 
-const mainOf = (repo, cwd) => /^([0-9a-f]{40})\trefs\/heads\/main$/m.exec(git(['ls-remote', `https://github.com/${repo}`, 'refs/heads/main'], cwd))?.[1] ?? 'no commit'
+const mainOf = (git, repo, cwd) => /^([0-9a-f]{40})\trefs\/heads\/main$/m.exec(git(['ls-remote', `https://github.com/${repo}`, 'refs/heads/main'], cwd))?.[1] ?? 'no commit'
 
 function folder(path, option) {
   if (!statSync(path, {throwIfNoEntry: false})?.isDirectory()) throw new Error(`${option} must name a folder${option === '--source' ? ', or owner/repo' : ''}: ${path}`)
@@ -230,19 +263,16 @@ function checked(app, source, want) {
 }
 
 function dryRun(root, source, preregister, requireAll) {
+  const git = source.kind === 'github' ? gitIn(root) : undefined
   if (source.kind === 'github') {
-    const main = mainOf(source.repo, root)
+    const main = mainOf(git, source.repo, root)
     if (main !== source.sha) throw new Error(`main on github.com/${source.repo} is ${main}, not --sha ${source.sha}`)
     git(['clone', '--quiet', '--no-checkout', `https://github.com/${source.repo}`, 'clone'], root)
     source.dir = join(root, 'clone')
     git(['checkout', '--quiet', '--detach', source.sha], source.dir)
   }
   const want = expected(source.dir)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  // The CLIs' Node launchers run on this Node, because a version manager's node shim reads its setup from the real home.
-  symlinkSync(process.execPath, join(bin, 'node'))
-  const apps = APPS.map((app) => session(app, root, bin, preregister))
+  const apps = APPS.map((app) => session(app, root, preregister))
   const unpinned = requireAll ? apps.filter((app) => app.version !== PINNED[app.cli]) : []
   for (const app of unpinned) console.error(`--require-all needs ${app.name} ${PINNED[app.cli]}, and ${app.version === null ? `${app.cli} isn't on PATH` : `${app.cli} is ${app.version}`}`)
   if (unpinned.length > 0) return 1
@@ -258,7 +288,7 @@ function dryRun(root, source, preregister, requireAll) {
     if (reasons.length > 0) status = 1
   }
   if (source.kind === 'github') {
-    const main = mainOf(source.repo, root)
+    const main = mainOf(git, source.repo, root)
     if (main !== source.sha) {
       console.error(`main on github.com/${source.repo} moved to ${main} during the run, so the apps may not have installed ${source.sha}`)
       status = 1
@@ -268,6 +298,7 @@ function dryRun(root, source, preregister, requireAll) {
 }
 
 function main(args) {
+  if (process.platform !== 'linux') throw new Error(`The dry run runs only on Linux. On ${process.platform}, an app can read the login keychain whatever its HOME is.`)
   const {values} = parseArgs({
     args,
     options: {
@@ -279,7 +310,8 @@ function main(args) {
   })
   const source = parseSource(values.source ?? ROOT, values.sha)
   const preregister = values['preregister-from'] === undefined ? undefined : folder(values['preregister-from'], '--preregister-from')
-  const root = mkdtempSync(join(tmpdir(), 'mawsom-dry-run-'))
+  // /tmp, not TMPDIR: a TMPDIR inside a project would put each app's working folder under that project's settings.
+  const root = mkdtempSync('/tmp/mawsom-dry-run-')
   try {
     return dryRun(root, source, preregister, values['require-all'] === true)
   } finally {
