@@ -332,6 +332,19 @@ const RULES = [
       {at: '`POST`', text: "You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`. Follow a redirect if the server sends one."},
     ],
   },
+  {
+    name: 'one ticket for each issue that no ticket tracks',
+    at: '`create_ticket` once',
+    check(text) {
+      const rule = paragraph(text, '`create_ticket` once')
+      assert.match(rule, /`create_ticket` once for each issue that no ticket tracks\./)
+      assert.match(rule, /Pass the chosen repository's `id` as `repository_id`\. If no repository was chosen, leave `repository_id` out\./)
+    },
+    wrong: [
+      'Call `create_ticket` once per numbered issue. Pass the issue\'s title as `title`, and the issue\'s text, as written, as `description`. Don\'t rewrite or pad it. Set `source` to where the issue came from, such as "Redwood Seed – Test Review Feedback (Rooter Sports)". Give each issue one stable `idempotency_key`, such as the review\'s name and the issue\'s number. Pass the chosen repository\'s `id` as `repository_id`.',
+      'After their OK, call `create_ticket` once for each issue that no ticket tracks. Pass the issue\'s title as `title`, and the issue\'s text, as written, as `description`. Don\'t rewrite or pad it. Set `source` to where the issue came from, such as "Redwood Seed – Test Review Feedback (Rooter Sports)". Give each issue one stable `idempotency_key`, such as the review\'s name and the issue\'s number. Pass the chosen repository\'s `id` as `repository_id`. If no repository was chosen, pass the first one that `list_projects` lists.',
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
