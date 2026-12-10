@@ -77,7 +77,7 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 - After an upload error, act on its code:
   - On `upload_link_expired`, call `create_upload_link` again.
   - On `upload_link_used`, or no response at all, call `list_ticket_files` first, and get a new link only if the file isn't there.
-  - On `upload_in_progress`, the link's first upload is still running. Wait for it to end, then call `list_ticket_files`. Don't get a new link while it runs. If the file isn't there, run the same command again.
+  - On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Wait for it to end. Then call `list_ticket_files`, and get a new link only if the file isn't there. Never use the old link again, because the first upload may have used it.
   - On `busy` or `upload_timeout`, run the same command again after a moment, at most twice.
   - On `forbidden`, `not_found`, `upload_link_invalid`, `ticket_locked`, or any other code, stop and tell the person what the error says.
 - A file added to a ticket that has a plan makes the plan out of date. Say so, and replan only when the person agrees.
