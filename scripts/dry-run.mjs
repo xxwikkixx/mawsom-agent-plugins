@@ -276,15 +276,16 @@ function folder(path, option) {
   return realpathSync(path)
 }
 
+// A folder that exists is a folder source, even when its path looks like owner/repo. --sha goes only with owner/repo.
 function parseSource(value, sha) {
-  if (GITHUB.test(value)) {
-    if (sha === undefined) throw new Error('an owner/repo source needs --sha <commit>')
-    if (!SHA.test(sha)) throw new Error(`--sha must be a full commit SHA, 40 lowercase hex digits: ${sha}`)
-    return {kind: 'github', arg: value, repo: value, sha}
+  if ((sha === undefined && statSync(value, {throwIfNoEntry: false})?.isDirectory()) || !GITHUB.test(value)) {
+    if (sha !== undefined) throw new Error('--sha goes only with an owner/repo source')
+    const dir = folder(value, '--source')
+    return {kind: 'local', arg: dir, dir}
   }
-  if (sha !== undefined) throw new Error('--sha goes only with an owner/repo source')
-  const dir = folder(value, '--source')
-  return {kind: 'local', arg: dir, dir}
+  if (sha === undefined) throw new Error(`no folder ${value} exists, and an owner/repo source needs --sha <commit>`)
+  if (!SHA.test(sha)) throw new Error(`--sha must be a full commit SHA, 40 lowercase hex digits: ${sha}`)
+  return {kind: 'github', arg: value, repo: value, sha}
 }
 
 function checked(app, source, want) {
