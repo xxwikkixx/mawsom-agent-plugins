@@ -439,8 +439,9 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
     assert.throws(() => readSource(root, {serverUrl, dev: true}), refused(serverUrl), serverUrl)
   }
   // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/, and so does a name longer than the
-  // 64 characters that the Agent Plugins manifest allows
-  for (const name of ['Mawsom', 'mawsom--local', 'a'.repeat(65)]) assert.throws(() => readSource(root, {name}), /name/, name)
+  // 64 characters that the Agent Plugins manifest allows, or a name with a dot, which the Agent Skills name rule
+  // doesn't allow
+  for (const name of ['Mawsom', 'mawsom--local', 'a'.repeat(65), 'mawsom.local']) assert.throws(() => readSource(root, {name}), /name/, name)
   assert.equal(readSource(root, {name: 'a'.repeat(64)}).name, 'a'.repeat(64))
   // the refused builds below run in a scratch copy of the repository, never in the checkout itself
   const repo = copy(t)
@@ -448,6 +449,12 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
   const out = temporary(t)
   const local = ['--server', 'http://localhost:8000/mcp', '--name', 'mawsom-local']
   assert.equal(build(['scripts/build.mjs', ...local, '--out', out], repo).status, 1)
+  assert.deepEqual(readdirSync(out), [])
+  // `build.mjs --dev --server http://localhost:8000/mcp --name mawsom.local --out <tmp>` exits 1, names name, and
+  // writes nothing
+  const dotted = build(['scripts/build.mjs', '--dev', '--server', 'http://localhost:8000/mcp', '--name', 'mawsom.local', '--out', out], repo)
+  assert.equal(dotted.status, 1)
+  assert.match(dotted.stderr, /^name\b/)
   assert.deepEqual(readdirSync(out), [])
   // `build.mjs --dev ... --out <a folder inside the repository>` exits 1 and writes nothing,
   // also when the folder is reached through a symbolic link, or is the repository itself
