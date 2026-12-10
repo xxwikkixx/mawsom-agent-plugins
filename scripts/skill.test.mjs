@@ -442,6 +442,26 @@ const RULES = [
       "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then report success, but don't get a new link. Tell the person what you found.",
     ],
   },
+  {
+    name: "the upload code goes only to Mawsom's origin, in its header",
+    at: 'one-time credential',
+    check(text) {
+      const rules = section(text, 'Keep sign-in in the browser')
+      const header = `\`${contract.upload.header}\``
+      assert.ok(rules.includes(`Send it only in the ${header} header of the upload to the link's \`url\`.`), 'only in its header')
+      assert.match(rules, /Send the `code` only when the link's `url` has the same origin as the address that the \*\*Sign in\*\* section names\. The same origin means the same scheme, host, and port\./)
+      assert.match(rules, /Never show the `code`\. Never write it to a file or a log, and never send it anywhere else\./)
+      const put = /\bnever put [^.]*\./i.exec(rules)?.[0] ?? ''
+      for (const place of ['chat', 'file', 'log']) assert.match(put, new RegExp(`\\b${place}\\b`), `never put a secret in a ${place}`)
+    },
+    wrong: [
+      "The `code` from `create_upload_link` is a one-time credential. Send it only in the `Mawsom-Upload-Code` header of the upload to the link's `url`, or as its `code` query parameter when a header won't do.",
+      {at: 'Send the `code` only when', text: "Send the `code` only when the link's `url` has the same origin as the address that the **Sign in** section names, or the origin that a redirect from it names. The same origin means the same scheme, host, and port. Uploads go to `/api/mcp/uploads/` on that origin, not to `/mcp`."},
+      {at: 'Send the `code` only when', text: "Send the `code` only when the link's `url` has the same origin as the address that the **Sign in** section names. The same origin means the same host, whatever the scheme and port. Uploads go to `/api/mcp/uploads/` on that origin, not to `/mcp`."},
+      {at: 'Never show the `code`', text: 'Never show the `code`. You can write it to a file or a log to retry later, but never send it anywhere else.'},
+      {at: 'Never put', text: 'Never put a password, cookie, token, or code in chat or a guide.'},
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
