@@ -67,6 +67,9 @@ export function readSource(root, overrides = {}) {
   if (typeof source.name !== 'string' || source.name.length > 64 || !NAME.test(source.name)) {
     throw new Error(`name must match ${NAME} and have at most 64 characters: ${source.name}`)
   }
+  for (const field of ['version', 'description', 'marketplace', 'repository', 'owner', 'license']) {
+    if (typeof source[field] !== 'string') throw new Error(`${field} must be a string, written in double quotes in source/mawsom.json`)
+  }
   checkApps(source.apps)
   checkTested(source.tested)
   const [frontmatter] = FRONTMATTER.exec(source.skill) ?? []
