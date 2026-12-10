@@ -11,7 +11,8 @@ const LOCAL_HTTP = ['localhost', '127.0.0.1']
 const LOOPBACK = new BlockList()
 LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4')
 LOOPBACK.addAddress('::1', 'ipv6')
-const FRONTMATTER = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/
+const FRONTMATTER = /^---(\r?\n)((?:[^\n]*\n)*?)---(?:\r?\n|$)/
+const NAME_FIELD = /^(?:name|"name"|'name')[ \t]*:(?:[ \t][^\n]*|\r)?\n(?:(?:[ \t][^\n]*|\r)?\n)*/gm
 const START = '<!-- install:start -->'
 const END = '<!-- install:end -->'
 
@@ -152,20 +153,16 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`
 const approved = (source) => APPS.filter((app) => source.apps[app.id] === 'approved')
 
 function skillCopy(source) {
-  const [, frontmatter, body] = FRONTMATTER.exec(source.skill)
+  const [frontmatter, eol, fields] = FRONTMATTER.exec(source.skill)
+  const rest = source.skill.slice(frontmatter.length)
+  const body = rest === '' || rest.endsWith('\n') ? rest : `${rest}${eol}`
   return [
-    '---',
-    `name: ${source.name}`,
-    ...frontmatter.split('\n').filter((line) => !line.startsWith('name:')),
-    '---',
-    '',
-    body.trim(),
-    '',
+    `---${eol}name: ${source.name}${eol}${fields.replace(NAME_FIELD, '')}---${eol}${body}`,
     '## Sign in',
     '',
     `Mawsom's address is \`${source.serverUrl}\`. The person signs in once, in the browser window that their app opens.`,
     '',
-  ].join('\n')
+  ].join(eol)
 }
 
 function stepsFor(app, source) {
