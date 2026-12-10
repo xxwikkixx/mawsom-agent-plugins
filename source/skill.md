@@ -52,7 +52,7 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
   - If `plan.revision_hash` isn't the hash you passed, the plan changed after the person saw it. Show them the new summary. Unless their direction covers a changed plan, wait for their yes to the new plan before you try again.
   - If the message asks for a repository, the plan was written without one. When `repository` is null, ask the person which of the project's repositories in `list_projects` to use. Call `set_ticket_repository` only after they choose. Whether or not you set the repository, replan only when the person agrees.
   - For any other conflict, tell the person what the message says.
-- When a ticket is `stopped`, read `get_ticket_status` and tell the person why. The reason is its `planning_failure`, or a plan whose `out_of_date` is true.
+- When a ticket is `stopped`, read `get_ticket_status` and tell the person the reason that it reports. The reason is its `planning_failure`, a plan whose `out_of_date` is true, or `update_failed` in `brief_unavailable_reason`, after a failed update. If it reports none of these, say that Mawsom gave no reason.
 - For a ticket in `ready_to_hand_off`, call `get_ticket` for the ready brief.
 
 ## Repository and replanning
