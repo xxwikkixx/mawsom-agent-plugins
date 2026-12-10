@@ -132,7 +132,7 @@ const gitEnv = (env) => ({
 
 // Runs the shell command in a new Git repository once for each origin remote in REMOTES, and returns what it prints.
 function remoteOutputs(command, callerEnv = process.env) {
-  const env = {...callerEnv, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}
+  const env = gitEnv(callerEnv)
   const dir = mkdtempSync(join(tmpdir(), 'mawsom-remote-'))
   try {
     const git = (...args) => spawnSync('git', args, {cwd: dir, env, encoding: 'utf8'})
