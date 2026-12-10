@@ -149,6 +149,14 @@ const suggest = (command, own = 'Never run `git remote get-url origin` on its ow
 ].join('\n')
 const REMOTE_COMMAND = "git remote get-url origin 2>/dev/null | sed -nE -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\\1#p'"
 
+// The two calls that take a pass_token, and how the skill's bullet for each begins. Rules 4 and 5 hold for both.
+const PASS_CALLS = [
+  ['`press_good_enough`', 'Call `press_good_enough` for each ticket that the person names, one or all. Pass the `pass_token` from that ticket\'s latest `get_ticket_status`.'],
+  ['`replan_ticket`', 'Pass `replan_ticket` the `pass_token` from the latest `get_ticket_status`, and a new `idempotency_key` for each replan.'],
+]
+// A wrong copy of each call's bullet: its beginning, then the wrong text.
+const forEachPassCall = (wrong) => PASS_CALLS.map(([, begins]) => ({at: begins, text: `${begins} ${wrong}`}))
+
 // Each check throws when the skill breaks its rule. Each wrong copy replaces the bullet that holds the rule's tokens, or
 // the tokens that the copy names. It reverses one meaning and keeps every other phrase that the check looks for.
 const RULES = [
@@ -183,25 +191,38 @@ const RULES = [
     name: 'rule 4',
     at: '`stale_pass`',
     check(text) {
-      const rule = after(paragraph(text, '`stale_pass`'), '`stale_pass`')
-      inOrder(rule, ['status again', 'ask the person'])
-      assert.doesNotMatch(rule, /\b(call|retry|send)\b/i)
+      for (const [call] of PASS_CALLS) {
+        const rule = after(paragraph(text, call, '`stale_pass`'), '`stale_pass`')
+        inOrder(rule, ['status again', 'ask the person'])
+        assert.doesNotMatch(rule, /\b(call|retry|send)\b/i, call)
+      }
     },
-    wrong: ['On `stale_pass`, read the status again, ask the person, and retry with the same `pass_token`.'],
+    wrong: [
+      'On `stale_pass`, read the status again, ask the person, and retry with the same `pass_token`.',
+      ...forEachPassCall('On `stale_pass`, read the status again, ask the person, and retry with the same `pass_token`.'),
+    ],
   },
   {
     name: 'rule 5',
     at: 'response is lost',
     check(text) {
-      inOrder(after(paragraph(text, 'response is lost'), 'response is lost'), ['once more', 'same `idempotency_key`', 'same `pass_token`'])
-      const changed = after(paragraph(text, 'response is lost'), '`pass_token` has changed')
-      inOrder(changed, ['status again', 'ask the person'])
-      assert.doesNotMatch(changed, /\b(call|retry|send)\b/i)
+      for (const [call] of PASS_CALLS) {
+        const rule = paragraph(text, call, 'response is lost')
+        inOrder(after(rule, 'response is lost'), ['once more', 'same `idempotency_key`', 'same `pass_token`'])
+        const changed = after(rule, '`pass_token` has changed')
+        inOrder(changed, ['status again', 'ask the person'])
+        assert.doesNotMatch(changed, /\b(call|retry|send)\b/i, call)
+      }
     },
     wrong: [
       'If its response is lost, call it once more with the same `idempotency_key` and the new `pass_token`. If the `pass_token` has changed, read the status again and ask the person.',
       'If its response is lost, call it once more with a new `idempotency_key` and the same `pass_token`. If the `pass_token` has changed, read the status again and ask the person.',
       'If its response is lost, call it once more with the same `idempotency_key` and the same `pass_token`. If the `pass_token` has changed, read the status again, ask the person, then call it once more with the same `idempotency_key` and the new `pass_token`.',
+      ...[
+        'If its response is lost, call it once more with the same `idempotency_key` and the new `pass_token`. If the `pass_token` has changed, read the status again and ask the person.',
+        'If its response is lost, call it once more with a new `idempotency_key` and the same `pass_token`. If the `pass_token` has changed, read the status again and ask the person.',
+        'If its response is lost, call it once more with the same `idempotency_key` and the same `pass_token`. If the `pass_token` has changed, read the status again, ask the person, then call it once more with the same `idempotency_key` and the new `pass_token`.',
+      ].flatMap(forEachPassCall),
     ],
   },
   {
@@ -247,9 +268,14 @@ const RULES = [
     name: 'rule 10',
     at: 'asks for a repository',
     check(text) {
-      inOrder(paragraph(text, 'asks for a repository'), ['`list_projects`', '`set_ticket_repository` only after they choose', 'agrees'])
+      const rule = paragraph(text, 'asks for a repository')
+      inOrder(rule, ['`list_projects`', '`set_ticket_repository` only after they choose', 'agrees'])
+      assert.match(rule, /replan only when the person agrees\./)
     },
-    wrong: ['If the message asks for a repository, read `list_projects`, call `set_ticket_repository` with the one that matches the git remote, tell the person after they choose, and replan unless the person agrees otherwise.'],
+    wrong: [
+      'If the message asks for a repository, read `list_projects`, call `set_ticket_repository` with the one that matches the git remote, tell the person after they choose, and replan unless the person agrees otherwise.',
+      "If the message asks for a repository, the plan was written without one. When `repository` is null, ask the person which of the project's repositories in `list_projects` to use. Call `set_ticket_repository` only after they choose. Whether or not you set the repository, replan whether or not the person agrees.",
+    ],
   },
   {
     name: 'nothing changes before the OK',
