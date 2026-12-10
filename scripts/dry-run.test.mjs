@@ -160,7 +160,7 @@ function copilot() {
     out({mcpServers: Object.fromEntries(servers)})
   } else if (command === 'skill list --json') {
     const p = installed('agent-plugins')
-    const from = config.skillFrom ? {path: path.join(config.skillFrom, 'skills', NAME, 'SKILL.md'), pluginName: 'other'} : p && p.skill && {path: p.skill, pluginName: NAME}
+    const from = config.skillFrom ? {path: path.join(config.skillFrom, 'skills', NAME), pluginName: 'other'} : p && p.skill && {path: path.dirname(p.skill), pluginName: NAME}
     out(p && from ? [{name: NAME, description: 'Mawsom', source: 'plugin', enabled: true, userInvocable: true, ...from}] : [])
   } else fail('the stub has no answer for: ' + command, 2)
 }
@@ -451,7 +451,7 @@ test("Copilot CLI fails when the mawsom skill it lists is another plugin's", LIN
   assert.match(result.stdout, /^Copilot CLI \S+: fail: the skill list has no mawsom from mawsom@mawsom-agent-plugins/m)
 })
 
-test('Copilot CLI checks the mawsom from mawsom-agent-plugins, past a mawsom from another marketplace', LINUX, (t) => {
+test('Copilot CLI checks its own skill directory, past a mawsom from another marketplace', LINUX, (t) => {
   const {run} = stubs(t, {copilot: PINNED.copilot}, {copilot: {otherMawsom: temporary(t)}})
   const result = run([])
   assert.equal(result.status, 0, result.stdout + result.stderr)

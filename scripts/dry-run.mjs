@@ -43,11 +43,11 @@ function copilot(app, source, want) {
   return {reasons, notes, servers: servers.map(([name]) => name)}
 }
 
-// The skill is the plugin's when Copilot CLI loads its SKILL.md from the plugin's own folder.
+// Copilot CLI's skill list reports the skill's directory, not its SKILL.md file.
 function pluginSkill(skills, plugin, want) {
   const named = skills.filter((skill) => skill.name === want.name)
-  const file = real(plugin.rootPath) && join(real(plugin.rootPath), 'skills', want.name, 'SKILL.md')
-  if (file && named.some((skill) => skill.source === 'plugin' && real(skill.path) === file)) return []
+  const folder = real(plugin.rootPath) && join(real(plugin.rootPath), 'skills', want.name)
+  if (folder && named.some((skill) => skill.source === 'plugin' && real(skill.path) === folder)) return []
   const seen = named.map((skill) => skill.path ?? JSON.stringify(skill))
   return [`the skill list has no ${want.name} from ${want.name}@${want.marketplace}, whose folder is ${plugin.rootPath}${seen.length > 0 ? `; it lists ${want.name} from ${seen.join(', ')}` : ''}`]
 }
