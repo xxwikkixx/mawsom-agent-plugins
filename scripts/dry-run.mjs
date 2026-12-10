@@ -46,12 +46,13 @@ function copilot(app, source, want) {
 // The skill is the plugin's when Copilot CLI loads its SKILL.md from the plugin's own folder.
 function pluginSkill(skills, plugin, want) {
   const named = skills.filter((skill) => skill.name === want.name)
-  const file = (root) => join(root, 'skills', want.name, 'SKILL.md')
-  const real = (path) => (typeof path === 'string' && existsSync(path) ? realpathSync(path) : undefined)
-  if (real(plugin.rootPath) !== undefined && named.some((skill) => skill.source === 'plugin' && real(skill.path) === file(real(plugin.rootPath)))) return []
+  const file = real(plugin.rootPath) && join(real(plugin.rootPath), 'skills', want.name, 'SKILL.md')
+  if (file && named.some((skill) => skill.source === 'plugin' && real(skill.path) === file)) return []
   const seen = named.map((skill) => skill.path ?? JSON.stringify(skill))
   return [`the skill list has no ${want.name} from ${want.name}@${want.marketplace}, whose folder is ${plugin.rootPath}${seen.length > 0 ? `; it lists ${want.name} from ${seen.join(', ')}` : ''}`]
 }
+
+const real = (path) => (typeof path === 'string' && existsSync(path) ? realpathSync(path) : undefined)
 
 function claude(app, source, want) {
   const id = `${want.name}@${want.marketplace}`
@@ -120,7 +121,8 @@ function marketplace(entries, want, origin, from, reasons) {
   return false
 }
 
-// The one entry in entries, or undefined after a reason when there are none or several. No entries means no list.
+// The one entry in entries, or undefined after a reason when there are none or several. Undefined entries come from a
+// list that failed, which has its reason already.
 function only(entries, reason, reasons) {
   if (entries === undefined) return undefined
   if (entries.length === 1) return entries[0]
