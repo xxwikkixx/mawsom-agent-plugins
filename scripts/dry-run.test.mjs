@@ -200,9 +200,10 @@ function codex() {
   } else if (command === 'plugin add ' + ID + ' --json') {
     install()
     const p = plugin('agent-plugins')
-    const installedPath = path.join(vendor, 'plugins', 'cache', MARKETPLACE, NAME, p.version)
+    const installedPath = config.installOutside ? path.join(os.tmpdir(), 'outside', NAME, p.version) : path.join(vendor, 'plugins', 'cache', MARKETPLACE, NAME, p.version)
     fs.rmSync(installedPath, {recursive: true, force: true})
     fs.cpSync(p.dir, installedPath, {recursive: true})
+    if (config.skillText) fs.writeFileSync(path.join(installedPath, 'skills', NAME, 'SKILL.md'), config.skillText)
     if (config.skillOutside) {
       fs.rmSync(path.join(installedPath, 'skills', NAME, 'SKILL.md'))
       fs.symlinkSync(config.skillOutside, path.join(installedPath, 'skills', NAME, 'SKILL.md'))
@@ -461,6 +462,8 @@ const CODEX_FAULTS = [
   ['the installed mawsom comes from another source', {installedSource: '/elsewhere'}, /mawsom@mawsom-agent-plugins is installed from \/elsewhere, not /],
   ['codex plugin add names another plugin', {addPluginId: 'other@mawsom-agent-plugins'}, /codex plugin add printed other@mawsom-agent-plugins \S+, not the installed mawsom@mawsom-agent-plugins/],
   ["the installed SKILL.md links outside the installed copy, even to the same text", {skillOutside: join(root, 'plugins/agent-plugins/skills/mawsom/SKILL.md')}, /the installed skills\/mawsom\/SKILL\.md resolves outside the installed copy/],
+  ['codex plugin add installs outside CODEX_HOME', {installOutside: true}, /codex plugin add names no installed copy under CODEX_HOME/],
+  ['the installed SKILL.md has other text', {skillText: '---\nname: mawsom\n---\nOther text.\n'}, /the installed skills\/mawsom\/SKILL\.md differs from the generated one/],
 ]
 
 for (const [name, fault, reason] of CODEX_FAULTS) {
