@@ -1,4 +1,4 @@
-import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
+import {existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs'
 import {BlockList, isIP} from 'node:net'
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -222,11 +222,14 @@ function withInstallSection(readme, section) {
 
 const realPath = (path) => (existsSync(path) ? realpathSync(path) : join(realPath(dirname(path)), basename(path)))
 
-function outsideRepository(dir) {
+function outputFolder(dir) {
   const target = resolve(dir)
   const path = relative(realPath(ROOT), realPath(target))
   if (!(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path))) {
     throw new Error(`--out must be outside the repository: ${target}`)
+  }
+  if (lstatSync(target, {throwIfNoEntry: false}) !== undefined && !(statSync(target, {throwIfNoEntry: false})?.isDirectory() && readdirSync(target).length === 0)) {
+    throw new Error(`--out must be a new or empty folder: ${target}`)
   }
   return target
 }
@@ -266,7 +269,7 @@ function main(args) {
   }
   let dir = ROOT
   if (values.out !== undefined) {
-    dir = outsideRepository(values.out)
+    dir = outputFolder(values.out)
     files.delete('README.md')
   }
   for (const [path, text] of files) {

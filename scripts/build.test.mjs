@@ -378,10 +378,12 @@ test('a local build writes only into a new or empty folder', (t) => {
   const before = tree(repo)
   assert.equal(local('mawsom-local', trap).status, 1)
   assert.deepEqual(tree(repo), before)
-  // so is a file
+  // so is a file, and the refusal names --out
   const file = join(temporary(t), 'file')
   writeFileSync(file, 'kept\n')
-  assert.equal(local('mawsom-local', file).status, 1)
+  const refusal = local('mawsom-local', file)
+  assert.equal(refusal.status, 1)
+  assert.match(refusal.stderr, /--out/)
   assert.equal(readFileSync(file, 'utf8'), 'kept\n')
   // an empty folder takes the nine plugin and catalog files, and nothing else
   const out = temporary(t)
