@@ -236,7 +236,7 @@ const RULES = [
       assert.doesNotMatch(retry, /(don't|do not|never|without) wait/i)
     },
     wrong: [
-      "The person's yes covers the ticket, whichever plan they saw. Pass the plan's latest `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Then wait for a new yes. A direction to go ahead covers a changed plan only if the person said that it does.",
+      "The person's yes covers only the plan that they saw, and any plan after it. Pass the plan's latest `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Then wait for a new yes. A direction to go ahead covers a changed plan only if the person said that it does.",
       "The person's yes covers only the plan that they saw. Pass that plan's `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Don't wait for a new yes. A direction to go ahead covers a changed plan only if the person said that it does.",
       "The person's yes covers only the plan that they saw. Pass that plan's `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Then wait for a new yes. A direction to go ahead covers a changed plan unless the person said that it doesn't.",
       {at: "isn't the hash you passed", text: 'If `plan.revision_hash` isn\'t the hash you passed, the plan changed after the person saw it. Show them the new summary before you try again.'},
