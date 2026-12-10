@@ -30,7 +30,7 @@ export const APPS = Object.freeze([
     id: 'vscode',
     name: 'VS Code',
     commands: [],
-    link: 'vscode://chat-plugin/install?source={repository}&plugin={name}',
+    link: 'https://vscode.dev/redirect?url=vscode%3A%2F%2Fchat-plugin%2Finstall%3Fsource%3D{repository}%26plugin%3D{name}',
     signIn: 'Run **Chat: Open Customizations**, select **MCP Servers**, select **{name}**, then select **Authenticate**.',
     update: 'To update, run **Chat: Open Customizations**, select **Plugins**, then select **Update** on **{name}**.',
     uninstall: 'To uninstall, run **Chat: Open Customizations**, select **Plugins**, then select **Uninstall** on **{name}**.',
@@ -170,7 +170,7 @@ function stepsFor(app, source) {
   return {
     ...app,
     commands: app.commands.map((command) => fill(command)),
-    link: app.link && `https://vscode.dev/redirect?url=${encodeURIComponent(fill(app.link, encodeURIComponent))}`,
+    link: app.link && fill(app.link, (value) => encodeURIComponent(encodeURIComponent(value))),
     signIn: fill(app.signIn),
     update: fill(app.update),
     uninstall: fill(app.uninstall),
