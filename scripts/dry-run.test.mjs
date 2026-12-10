@@ -150,14 +150,17 @@ function copilot() {
     out(state.marketplace === undefined ? [] : [{name: MARKETPLACE, source: (github(state.marketplace) ? 'GitHub: ' : 'Local: ') + state.marketplace, isDefault: false}])
   } else if (command === 'plugin list --json') {
     const p = installed('agent-plugins')
-    out(p ? [{name: NAME, marketplace: MARKETPLACE, version: p.version, enabled: true, rootPath: p.dir}] : [])
+    const rows = p ? [{name: NAME, marketplace: MARKETPLACE, version: p.version, enabled: true, rootPath: p.dir}] : []
+    if (p && config.otherMawsom) rows.unshift({name: NAME, marketplace: 'other-marketplace', version: '0.0.1', enabled: true, rootPath: config.otherMawsom})
+    out(rows)
   } else if (command === 'mcp list --json') {
     const p = installed('agent-plugins')
     const servers = Object.entries(p ? p.servers : {}).map(([name, server]) => [name, {...server, source: 'plugin', sourcePlugin: NAME, sourcePluginVersion: p.version}])
     out({mcpServers: Object.fromEntries(servers)})
   } else if (command === 'skill list --json') {
     const p = installed('agent-plugins')
-    out(p && p.skill ? [{name: NAME, description: 'Mawsom', source: 'plugin', enabled: true, userInvocable: true, path: p.skill, pluginName: NAME}] : [])
+    const from = config.skillFrom ? {path: path.join(config.skillFrom, 'skills', NAME, 'SKILL.md'), pluginName: 'other'} : p && p.skill && {path: p.skill, pluginName: NAME}
+    out(p && from ? [{name: NAME, description: 'Mawsom', source: 'plugin', enabled: true, userInvocable: true, ...from}] : [])
   } else fail('the stub has no answer for: ' + command, 2)
 }
 
@@ -199,12 +202,17 @@ function codex() {
     const installedPath = path.join(vendor, 'plugins', 'cache', MARKETPLACE, NAME, p.version)
     fs.rmSync(installedPath, {recursive: true, force: true})
     fs.cpSync(p.dir, installedPath, {recursive: true})
-    out({pluginId: ID, name: NAME, marketplaceName: MARKETPLACE, version: p.version, installedPath, authPolicy: 'ON_USE'})
+    if (config.skillOutside) {
+      fs.rmSync(path.join(installedPath, 'skills', NAME, 'SKILL.md'))
+      fs.symlinkSync(config.skillOutside, path.join(installedPath, 'skills', NAME, 'SKILL.md'))
+    }
+    out({pluginId: config.addPluginId || ID, name: NAME, marketplaceName: MARKETPLACE, version: p.version, installedPath, authPolicy: 'ON_USE'})
   } else if (command === 'plugin marketplace list --json') {
     out({marketplaces: state.marketplace === undefined ? [] : [{name: MARKETPLACE, root: folder(), marketplaceSource: source(state.marketplace)}]})
   } else if (command === 'plugin list --json') {
     const p = installed('agent-plugins')
-    const row = p && {pluginId: ID, name: NAME, marketplaceName: MARKETPLACE, version: p.version, installed: true, enabled: true, source: {source: 'local', path: p.dir}, marketplaceSource: source(state.marketplace), installPolicy: 'AVAILABLE', authPolicy: 'ON_USE'}
+    const from = config.installedSource ? {sourceType: 'local', source: config.installedSource} : source(state.marketplace)
+    const row = p && {pluginId: ID, name: NAME, marketplaceName: MARKETPLACE, version: p.version, installed: true, enabled: true, source: {source: 'local', path: p.dir}, marketplaceSource: from, installPolicy: 'AVAILABLE', authPolicy: 'ON_USE'}
     out({installed: row ? [row] : [], available: []})
   } else if (command === 'mcp list --json') {
     const p = installed('agent-plugins')
@@ -213,6 +221,7 @@ function codex() {
 }
 
 if (command === '--version') out(config.version)
+else if (config.answers && Object.hasOwn(config.answers, command)) out(config.answers[command])
 else ({copilot, claude, codex})[config.cli]()
 `
 
@@ -381,3 +390,51 @@ test('--require-all refuses a missing or unpinned CLI before any install, and a 
   assert.match(plain.stdout, /^Claude Code 2\.1\.338: pass\. MCP server: mawsom\.$/m)
   assert.match(plain.stdout, /^Codex: not run: codex not found$/m)
 })
+
+const LISTS = {
+  copilot: ['plugin marketplace list --json', 'plugin list --json', 'mcp list --json', 'skill list --json'],
+  claude: ['plugin marketplace list --json', 'plugin list --json'],
+  codex: ['plugin marketplace list --json', 'plugin list --json', 'mcp list --json'],
+}
+
+for (const [cli, commands] of Object.entries(LISTS)) {
+  test(`${cli} fails when a list command prints null`, LINUX, (t) => {
+    for (const command of commands) {
+      const {run} = stubs(t, {[cli]: PINNED[cli]}, {[cli]: {answers: {[command]: null}}})
+      const result = run([])
+      assert.equal(result.status, 1, `${command}\n${result.stdout}`)
+      assert.ok(result.stdout.includes(`\`${cli} ${command}\` printed JSON of another shape`), `${command}\n${result.stdout}`)
+    }
+  })
+}
+
+test("Copilot CLI fails when the mawsom skill it lists is another plugin's", LINUX, (t) => {
+  const other = temporary(t)
+  cpSync(join(root, 'plugins/agent-plugins'), other, {recursive: true})
+  const {run} = stubs(t, {copilot: PINNED.copilot}, {copilot: {skillFrom: other}})
+  const result = run([])
+  assert.equal(result.status, 1, result.stdout)
+  assert.match(result.stdout, /^Copilot CLI \S+: fail: the skill list has no mawsom from mawsom@mawsom-agent-plugins/m)
+})
+
+test('Copilot CLI checks the mawsom from mawsom-agent-plugins, past a mawsom from another marketplace', LINUX, (t) => {
+  const {run} = stubs(t, {copilot: PINNED.copilot}, {copilot: {otherMawsom: temporary(t)}})
+  const result = run([])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, LINES[0])
+})
+
+const CODEX_FAULTS = [
+  ['the installed mawsom comes from another source', {installedSource: '/elsewhere'}, /mawsom@mawsom-agent-plugins is installed from \/elsewhere, not /],
+  ['codex plugin add names another plugin', {addPluginId: 'other@mawsom-agent-plugins'}, /codex plugin add printed other@mawsom-agent-plugins \S+, not the installed mawsom@mawsom-agent-plugins/],
+  ["the installed SKILL.md links outside the installed copy, even to the same text", {skillOutside: join(root, 'plugins/agent-plugins/skills/mawsom/SKILL.md')}, /the installed skills\/mawsom\/SKILL\.md resolves outside the installed copy/],
+]
+
+for (const [name, fault, reason] of CODEX_FAULTS) {
+  test(`Codex fails when ${name}`, LINUX, (t) => {
+    const {run} = stubs(t, {codex: PINNED.codex}, {codex: fault})
+    const result = run([])
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stdout, reason)
+  })
+}
