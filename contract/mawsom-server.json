@@ -1,5 +1,5 @@
 {
-  "mawsom_sha": "73c623d1e699065a631f32e81f54bc9af92b40e9",
+  "mawsom_sha": "d7d58c78f5f4d438fc702a949f9df0d712a1289d",
   "server": {
     "name": "Mawsom",
     "version": "0.3.0"
@@ -2242,7 +2242,6 @@
     "empty_attachment",
     "empty_message",
     "forbidden",
-    "free",
     "grammar_unavailable",
     "identity_unavailable",
     "image_provider_unavailable",
