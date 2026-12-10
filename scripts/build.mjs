@@ -13,7 +13,7 @@ LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4')
 LOOPBACK.addAddress('::1', 'ipv6')
 const FRONTMATTER = /^---(\r?\n)(?:[^\n]*\n)*?---(?:\r?\n|$)/
 const NAME_KEY = /^(?:name|"name"|'name')[ \t]*:/gm
-const NAME_LINE = /^(?:name|"name"|'name')[ \t]*:[ \t]+(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\r\n]|'')*'|[^\s#'"|>&*!%@`[\]{},?:-][^\r\n]*?)(?=(?:[ \t]+#[^\n]*|[ \t]*\r?)\n(?:[ \t]*(?:#[^\n]*)?\r?\n)*(?![ \t\r\n#]))/m
+const NAME_ENDS = /^(?:[ \t]*(?:#[^\n]*)?\r?\n)*(?![ \t\r\n#])/
 const START = '<!-- install:start -->'
 const END = '<!-- install:end -->'
 
@@ -61,6 +61,7 @@ export function readSource(root, overrides = {}) {
     ...JSON.parse(readFileSync(join(root, 'source/mawsom.json'), 'utf8')),
     skill: readFileSync(join(root, 'source/skill.md'), 'utf8'),
   }
+  const nameLine = `name: ${source.name}`
   if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
   if (overrides.name !== undefined) source.name = source.marketplace = overrides.name
   checkServerUrl(source.serverUrl, overrides.dev === true)
@@ -72,12 +73,7 @@ export function readSource(root, overrides = {}) {
   }
   checkApps(source.apps)
   checkTested(source.tested)
-  const [frontmatter] = FRONTMATTER.exec(source.skill) ?? []
-  if (frontmatter === undefined) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
-  if (frontmatter.match(NAME_KEY)?.length !== 1 || !NAME_LINE.test(frontmatter)) {
-    throw new Error('skill: the frontmatter of source/skill.md needs one name, with a plain or quoted value that ends on its line')
-  }
-  if (!/[^\r\n]\r?\n$/.test(source.skill)) throw new Error('skill: end source/skill.md with exactly one line break, after its last line of text')
+  checkSkill(source.skill, nameLine)
   return source
 }
 
@@ -109,6 +105,20 @@ function checkApps(apps) {
     if (!ids.includes(id)) throw new Error(`apps names ${id}, which isn't one of ${ids.join(', ')}`)
     if (!STATES.includes(apps[id])) throw new Error(`apps gives ${id} the state ${apps[id]}, which isn't one of ${STATES.join(', ')}`)
   }
+}
+
+function checkSkill(skill, nameLine) {
+  const [frontmatter, eol] = FRONTMATTER.exec(skill) ?? []
+  if (frontmatter === undefined) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
+  const head = `---${eol}${nameLine}${eol}`
+  if (!frontmatter.startsWith(head)) {
+    throw new Error(`skill: write ${nameLine} alone on the first line of the frontmatter in source/skill.md, with the line ending of the --- line above it`)
+  }
+  if (frontmatter.match(NAME_KEY).length !== 1) throw new Error(`skill: name the skill only once in the frontmatter of source/skill.md, as ${nameLine}`)
+  if (!NAME_ENDS.test(frontmatter.slice(head.length))) {
+    throw new Error(`skill: start the field after ${nameLine} in the first column of source/skill.md, so that the name ends on its line`)
+  }
+  if (!/[^\r\n]\r?\n$/.test(skill)) throw new Error('skill: end source/skill.md with exactly one line break, after its last line of text')
 }
 
 function checkTested(tested) {
@@ -172,10 +182,9 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`
 const approved = (source) => APPS.filter((app) => source.apps[app.id] === 'approved')
 
 function skillCopy(source) {
-  const [frontmatter, eol] = FRONTMATTER.exec(source.skill)
-  const skill = `${frontmatter.replace(NAME_LINE, `name: ${source.name}`)}${source.skill.slice(frontmatter.length)}`
+  const [, eol] = FRONTMATTER.exec(source.skill)
   return [
-    skill,
+    source.skill.replace(/(?<=^---\r?\nname: )[^\r\n]*/, source.name),
     '## Sign in',
     '',
     `Mawsom's address is \`${source.serverUrl}\`. The person signs in once, in the browser window that their app opens.`,
