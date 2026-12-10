@@ -1,4 +1,5 @@
 import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
+import {BlockList, isIP} from 'node:net'
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
@@ -6,7 +7,10 @@ import {parseArgs} from 'node:util'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const NAME = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/
 const STATES = ['approved', 'pending', 'withheld']
-const LOOPBACK = ['localhost', '127.0.0.1']
+const LOCAL_HTTP = ['localhost', '127.0.0.1']
+const LOOPBACK = new BlockList()
+LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4')
+LOOPBACK.addAddress('::1', 'ipv6')
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/
 const START = '<!-- install:start -->'
 const END = '<!-- install:end -->'
@@ -57,21 +61,29 @@ export function readSource(root, overrides = {}) {
   }
   if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
   if (overrides.name !== undefined) source.name = source.marketplace = overrides.name
-  checkServerUrl(source.serverUrl, overrides.dev === true)
+  source.serverUrl = serverAddress(source.serverUrl, overrides.dev === true)
   if (typeof source.name !== 'string' || !NAME.test(source.name)) throw new Error(`name must match ${NAME}: ${source.name}`)
   checkApps(source.apps)
   if (!FRONTMATTER.test(source.skill)) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
   return source
 }
 
-function checkServerUrl(serverUrl, dev) {
+function serverAddress(serverUrl, dev) {
   const url = URL.canParse(serverUrl) ? new URL(serverUrl) : null
-  if (url === null || serverUrl !== `${url.origin}/mcp`) {
-    throw new Error(`serverUrl must be an origin followed by /mcp, with no query, fragment, user or password: ${serverUrl}`)
+  if (url === null || url.href !== `${url.origin}/mcp`) {
+    throw new Error('serverUrl must be an origin followed by /mcp, with no query, fragment, user or password')
   }
-  if (LOOPBACK.includes(url.hostname) ? !dev || url.port === '' : url.protocol !== 'https:') {
-    throw new Error(`serverUrl must use https, and only a --dev build may name localhost:<port> or 127.0.0.1:<port>: ${serverUrl}`)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOCAL_HTTP.includes(url.hostname))) {
+    throw new Error('serverUrl must use https, or http with localhost or 127.0.0.1 in a --dev build')
   }
+  if (!dev && isLoopback(url.hostname)) throw new Error('serverUrl names a loopback host, which only a --dev build may use')
+  return url.href
+}
+
+function isLoopback(hostname) {
+  const host = hostname.replace(/^\[(.*)\]$/, '$1')
+  const family = isIP(host)
+  return family === 0 ? /^(?:.+\.)?localhost\.?$/.test(host) : LOOPBACK.check(host, `ipv${family}`)
 }
 
 function checkApps(apps) {

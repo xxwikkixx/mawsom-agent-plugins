@@ -273,8 +273,9 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
   }
   assert.equal(readSource(root, {serverUrl: 'http://localhost:80/mcp', dev: true}).serverUrl, 'http://localhost/mcp')
   assert.equal(readSource(root, {serverUrl: 'https://[::1]:8443/mcp', dev: true}).serverUrl, 'https://[::1]:8443/mcp')
-  // {serverUrl: 'http://mawsom.example/mcp', dev: true} throws /serverUrl/, and so does a scheme other than http and https
-  for (const serverUrl of ['http://mawsom.example/mcp', 'ftp://localhost:2121/mcp', 'ws://localhost:8000/mcp']) {
+  // {serverUrl: 'http://mawsom.example/mcp', dev: true} throws /serverUrl/, and so does http with a loopback host
+  // other than localhost and 127.0.0.1, or a scheme other than http and https
+  for (const serverUrl of ['http://mawsom.example/mcp', 'http://[::1]:8000/mcp', 'ftp://localhost:2121/mcp', 'ws://localhost:8000/mcp']) {
     assert.throws(() => readSource(root, {serverUrl, dev: true}), refused(serverUrl), serverUrl)
   }
   // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/
