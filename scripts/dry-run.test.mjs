@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename, delimiter, join} from 'node:path'
 import {test} from 'node:test'
@@ -11,6 +11,9 @@ import {withoutGitVariables} from './git-env.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const REPO = 'stub-owner/stub-repo'
 const LINES = [/^Copilot CLI \S+: pass\. MCP server: mawsom\.$/m, /^Claude Code \S+: pass\. MCP server: mawsom\.$/m, /^Codex \S+: pass\. MCP server: mawsom\.$/m]
+// Each token, folder and address of the caller holds this marker, so a process that sees one of them shows it.
+const MARKER = 'mawsom-sentinel'
+const LINUX = {skip: process.platform === 'linux' ? false : 'the dry run runs only on Linux'}
 
 function temporary(t) {
   const dir = mkdtempSync(join(tmpdir(), 'mawsom-dry-run-test-'))
@@ -19,7 +22,7 @@ function temporary(t) {
 }
 
 function git(args, cwd) {
-  const run = spawnSync('git', args, {cwd, env: withoutGitVariables(process.env), encoding: 'utf8'})
+  const run = spawnSync('git', args, {cwd, env: {...withoutGitVariables(process.env), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}, encoding: 'utf8'})
   assert.equal(run.status, 0, run.stderr)
   return run.stdout.trim()
 }
@@ -39,119 +42,226 @@ const which = (name) => process.env.PATH.split(delimiter).map((dir) => join(dir,
   }
 })
 
-// A stand-in for each app's CLI. It logs each call, keeps its marketplace in the vendor home, and answers with the
-// fields that the real CLI's JSON has, read from the marketplace's plugin folder. The test maps owner/repo to a folder.
-const STUB = String.raw`
-const fs = process.getBuiltinModule('node:fs')
-const path = process.getBuiltinModule('node:path')
-const {execFileSync} = process.getBuiltinModule('node:child_process')
+function executable(path, text) {
+  writeFileSync(path, text)
+  chmodSync(path, 0o755)
+}
+
+// A store of the caller's sign-ins. It records that something reached it, then hands out a token.
+const sentinel = (log, name, output) => `#!${process.execPath}
+require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({sentinel: ${JSON.stringify(name)}, args: process.argv.slice(2)}) + '\\n')
+console.log(${JSON.stringify(output)})
+`
+
+// The caller's git. It maps owner/repo on GitHub to a bare repository and refuses any other GitHub address, so no test
+// reaches GitHub. Before each call it asks for a GitHub credential, as git does before a clone, in a session with no
+// terminal, and records whether that call could reach a credential helper or a prompt.
+const GIT = ({real, setsid, log, map}) => `#!${process.execPath}
+'use strict'
+const fs = require('node:fs')
+const os = require('node:os')
+const {spawnSync} = require('node:child_process')
+const map = ${JSON.stringify(map)}
 const args = process.argv.slice(2)
+const github = args.find((arg) => arg.startsWith('https://github.com/') && map[arg] === undefined)
+if (github !== undefined) {
+  console.error('this test has no GitHub: ' + github)
+  process.exit(128)
+}
+const ask = ${JSON.stringify([...(setsid === undefined ? [] : [setsid, '--wait']), real, 'credential', 'fill'])}
+const probe = spawnSync(ask[0], ask.slice(1), {input: 'protocol=https\\nhost=github.com\\n\\n', encoding: 'utf8', timeout: 30000})
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({cli: 'git', args, cwd: process.cwd(), env: process.env, tmp: os.tmpdir(), probe: {status: probe.status, stderr: probe.stderr}}) + '\\n')
+process.exit(spawnSync(${JSON.stringify(real)}, args.map((arg) => map[arg] ?? arg), {stdio: 'inherit'}).status ?? 1)
+`
+
+// A stand-in for each app's CLI, in CommonJS so that it runs on every Node 22. It records each call with the
+// environment and folders it ran in, keeps its marketplace in the vendor home, and answers with the fields of the real
+// CLI's JSON, read from the marketplace's plugin folders. config.repos maps owner/repo to a folder.
+const STUB = String.raw`
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const {execFileSync, spawnSync} = require('node:child_process')
+const NAME = 'mawsom'
+const MARKETPLACE = 'mawsom-agent-plugins'
+const ID = NAME + '@' + MARKETPLACE
+const args = process.argv.slice(2)
+const command = args.join(' ')
 const vendor = process.env[config.home]
-const entry = {cli: config.cli, args, home: process.env.HOME, vendor, bus: process.env.DBUS_SESSION_BUS_ADDRESS, keys: Object.keys(process.env)}
+const bus = process.env.DBUS_SESSION_BUS_ADDRESS || ''
+const entry = {cli: config.cli, args, cwd: process.cwd(), cwdEntries: fs.readdirSync('.'), env: process.env, tmp: os.tmpdir(), busExists: bus.startsWith('unix:path=') && fs.existsSync(bus.slice(10))}
+// Copilot CLI asks gh for the person's GitHub token, so its stand-in does too.
+if (config.cli === 'copilot') entry.gh = spawnSync('gh', ['auth', 'token'], {encoding: 'utf8'}).error?.code ?? 'ran'
 if (args[1] === 'validate' && config.heads) entry.head = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: args[2], encoding: 'utf8'}).trim()
 fs.appendFileSync(config.log, JSON.stringify(entry) + '\n')
-const out = (value) => console.log(typeof value === 'string' ? value : JSON.stringify(value))
 const file = path.join(vendor, 'stub.json')
-const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {adds: 0}
 const save = () => fs.writeFileSync(file, JSON.stringify(state))
+const out = (value) => console.log(typeof value === 'string' ? value : JSON.stringify(value))
 const github = (source) => /^[\w-]+\/[\w.-]+$/.test(source)
-function plugin(folder) {
-  const dir = path.join(config.repos[state.marketplace] ?? state.marketplace, 'plugins', folder)
-  const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
-  const claude = folder === 'claude'
+const folder = () => config.repos[state.marketplace] ?? state.marketplace
+
+function fail(message, status = 1) {
+  console.error(message)
+  process.exit(status)
+}
+
+function plugin(name) {
+  const dir = path.join(folder(), 'plugins', name)
+  const claude = name === 'claude'
+  const mcp = path.join(dir, claude ? '.mcp.json' : 'mcp.json')
+  const skill = path.join(dir, 'skills', NAME, 'SKILL.md')
   return {
     dir,
-    version: read(claude ? '.claude-plugin/plugin.json' : 'plugin.json').version,
-    url: read(claude ? '.mcp.json' : 'mcp.json').mcpServers.mawsom.url,
-    skill: fs.existsSync(path.join(dir, 'skills/mawsom/SKILL.md')),
+    version: JSON.parse(fs.readFileSync(path.join(dir, claude ? '.claude-plugin/plugin.json' : 'plugin.json'), 'utf8')).version,
+    servers: fs.existsSync(mcp) ? JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers : {},
+    skill: fs.existsSync(skill) ? skill : undefined,
   }
 }
+
 function add(source) {
-  if (state.marketplace !== undefined && state.marketplace !== source) {
-    console.error('already added from a different source')
-    process.exit(1)
+  state.adds += 1
+  if (github(source)) {
+    const run = spawnSync('git', ['ls-remote', 'https://github.com/' + source, 'refs/heads/main'], {encoding: 'utf8'})
+    if (run.status !== 0) fail('git ls-remote https://github.com/' + source + ' failed: ' + (run.stderr || run.error))
   }
   state.marketplace = source
   save()
   if (config.moveMain) execFileSync('git', config.moveMain)
 }
-const command = args.join(' ')
-if (command === '--version') out(config.version)
-else if (config.cli === 'copilot' && command.startsWith('plugin marketplace add ')) {
-  if (state.marketplace !== undefined) {
-    console.error('Failed to add marketplace: Marketplace "mawsom-agent-plugins" already registered')
-    process.exit(1)
-  }
-  add(args[3])
-} else if (config.cli === 'copilot' && command === 'plugin install mawsom@mawsom-agent-plugins') {
+
+function install() {
+  if (state.marketplace === undefined) fail('marketplace ' + MARKETPLACE + ' not found')
   state.installed = true
   save()
-} else if (config.cli === 'copilot' && command === 'plugin marketplace list --json') {
-  out([{name: 'mawsom-agent-plugins', source: (github(state.marketplace) ? 'GitHub: ' : 'Local: ') + state.marketplace, isDefault: false}])
-} else if (config.cli === 'copilot' && command === 'plugin list --json') {
-  out(state.installed ? [{name: 'mawsom', enabled: true, marketplace: 'mawsom-agent-plugins', version: plugin('agent-plugins').version}] : [])
-} else if (config.cli === 'copilot' && command === 'mcp list --json') {
-  out({mcpServers: state.installed ? {mawsom: {type: 'http', url: plugin('agent-plugins').url, sourcePlugin: 'mawsom', source: 'plugin'}} : {}})
-} else if (config.cli === 'copilot' && command === 'skill list --json') out(state.installed && plugin('agent-plugins').skill ? [{name: 'mawsom', source: 'plugin'}] : [])
-else if (config.cli === 'claude' && args[1] === 'validate') out('Validation passed')
-else if (config.cli === 'claude' && command.startsWith('plugin install mawsom --marketplace ')) {
-  add(args[4])
-  state.installed = true
-  save()
-} else if (config.cli === 'claude' && command === 'plugin marketplace list --json') {
-  out([{name: 'mawsom-agent-plugins', ...(github(state.marketplace) ? {source: 'github', repo: state.marketplace} : {source: 'directory', path: state.marketplace})}])
-} else if (config.cli === 'claude' && command === 'plugin list --json') {
-  const {version, url} = plugin('claude')
-  out(state.installed ? [{id: 'mawsom@mawsom-agent-plugins', version, enabled: true, mcpServers: {mawsom: {type: 'http', url}}}] : [])
-} else if (config.cli === 'claude' && command === 'plugin details mawsom') {
-  const {version, skill} = plugin('claude')
-  out('mawsom ' + version + '\n\nComponent inventory\n  Skills (' + (skill ? '1)  mawsom' : '0)') + '\n  MCP servers (1)  mawsom  (tool schemas resolved at runtime; not counted)')
-} else if (config.cli === 'codex' && command.startsWith('plugin marketplace add ')) add(args[3])
-else if (config.cli === 'codex' && command === 'plugin add mawsom@mawsom-agent-plugins --json') {
-  const {dir, version} = plugin('agent-plugins')
-  const installedPath = path.join(vendor, 'plugins/cache/mawsom-agent-plugins/mawsom', version)
-  fs.cpSync(dir, installedPath, {recursive: true})
-  state.installed = true
-  save()
-  out({pluginId: 'mawsom@mawsom-agent-plugins', version, installedPath})
-} else if (config.cli === 'codex' && command === 'plugin marketplace list --json') {
-  const source = github(state.marketplace) ? {sourceType: 'git', source: 'https://github.com/' + state.marketplace + '.git'} : {sourceType: 'local', source: state.marketplace}
-  out({marketplaces: [{name: 'mawsom-agent-plugins', marketplaceSource: source}]})
-} else if (config.cli === 'codex' && command === 'plugin list --json') out({installed: state.installed ? [{pluginId: 'mawsom@mawsom-agent-plugins', enabled: true}] : [], available: []})
-else if (config.cli === 'codex' && command === 'mcp list --json') out(state.installed ? [{name: 'mawsom', enabled: true, transport: {type: 'streamable_http', url: plugin('agent-plugins').url}}] : [])
-else {
-  console.error('the stub has no answer for: ' + command)
-  process.exit(2)
 }
+
+const installed = (name) => (state.installed ? plugin(name) : undefined)
+
+function copilot() {
+  if (command.startsWith('plugin marketplace add ')) {
+    if (state.marketplace !== undefined) fail('Failed to add marketplace: Marketplace "' + MARKETPLACE + '" already registered')
+    add(args[3])
+    out('Marketplace "' + MARKETPLACE + '" added successfully.')
+  } else if (command === 'plugin install ' + ID) {
+    install()
+    out('Plugin "' + NAME + '" installed successfully.')
+  } else if (command === 'plugin marketplace list --json') {
+    out(state.marketplace === undefined ? [] : [{name: MARKETPLACE, source: (github(state.marketplace) ? 'GitHub: ' : 'Local: ') + state.marketplace, isDefault: false}])
+  } else if (command === 'plugin list --json') {
+    const p = installed('agent-plugins')
+    out(p ? [{name: NAME, marketplace: MARKETPLACE, version: p.version, enabled: true, rootPath: p.dir}] : [])
+  } else if (command === 'mcp list --json') {
+    const p = installed('agent-plugins')
+    const servers = Object.entries(p ? p.servers : {}).map(([name, server]) => [name, {...server, source: 'plugin', sourcePlugin: NAME, sourcePluginVersion: p.version}])
+    out({mcpServers: Object.fromEntries(servers)})
+  } else if (command === 'skill list --json') {
+    const p = installed('agent-plugins')
+    out(p && p.skill ? [{name: NAME, description: 'Mawsom', source: 'plugin', enabled: true, userInvocable: true, path: p.skill, pluginName: NAME}] : [])
+  } else fail('the stub has no answer for: ' + command, 2)
+}
+
+function claude() {
+  if (args[1] === 'validate') out('Validation passed')
+  else if (command.startsWith('plugin marketplace add ')) {
+    add(args[3])
+    out('Successfully added marketplace: ' + MARKETPLACE)
+  } else if (command.startsWith('plugin install ' + NAME + ' --marketplace ')) {
+    if (state.marketplace !== undefined && state.marketplace !== args[4]) fail('Failed to add marketplace: Marketplace "' + MARKETPLACE + '" is already added from a different source')
+    if (state.marketplace === undefined) add(args[4])
+    install()
+    out('Successfully installed plugin: ' + ID + ' (scope: user)')
+  } else if (command === 'plugin marketplace list --json') {
+    const from = github(state.marketplace) ? {source: 'github', repo: state.marketplace} : {source: 'directory', path: state.marketplace}
+    out(state.marketplace === undefined ? [] : [{name: MARKETPLACE, ...from}])
+  } else if (command === 'plugin list --json') {
+    const p = installed('claude')
+    out(p ? [{id: ID, version: p.version, scope: 'user', enabled: true, mcpServers: p.servers}] : [])
+  } else if (command === 'plugin details ' + NAME) {
+    const p = installed('claude')
+    if (!p) fail('Plugin "' + NAME + '" not found.')
+    const skills = p.skill ? [NAME] : []
+    const servers = Object.keys(p.servers)
+    out(NAME + ' ' + p.version + '\n\nComponent inventory\n  Skills (' + skills.length + ')  ' + skills.join(', ') + '\n  MCP servers (' + servers.length + ')  ' + servers.join(', ') + '  (tool schemas resolved at runtime; not counted)')
+  } else fail('the stub has no answer for: ' + command, 2)
+}
+
+function codex() {
+  const source = (from) => (github(from) ? {sourceType: 'git', source: 'https://github.com/' + from + '.git'} : {sourceType: 'local', source: from})
+  if (command.startsWith('plugin marketplace add ')) {
+    if (state.marketplace !== undefined && state.marketplace !== args[3]) fail("Error: marketplace '" + MARKETPLACE + "' is already added from a different source; remove it before adding this source")
+    if (state.marketplace === args[3]) return out('Marketplace ' + MARKETPLACE + ' is already added from ' + args[3] + '.')
+    add(args[3])
+    out('Added marketplace ' + MARKETPLACE + ' from ' + args[3] + '.')
+  } else if (command === 'plugin add ' + ID + ' --json') {
+    install()
+    const p = plugin('agent-plugins')
+    const installedPath = path.join(vendor, 'plugins', 'cache', MARKETPLACE, NAME, p.version)
+    fs.rmSync(installedPath, {recursive: true, force: true})
+    fs.cpSync(p.dir, installedPath, {recursive: true})
+    out({pluginId: ID, name: NAME, marketplaceName: MARKETPLACE, version: p.version, installedPath, authPolicy: 'ON_USE'})
+  } else if (command === 'plugin marketplace list --json') {
+    out({marketplaces: state.marketplace === undefined ? [] : [{name: MARKETPLACE, root: folder(), marketplaceSource: source(state.marketplace)}]})
+  } else if (command === 'plugin list --json') {
+    const p = installed('agent-plugins')
+    const row = p && {pluginId: ID, name: NAME, marketplaceName: MARKETPLACE, version: p.version, installed: true, enabled: true, source: {source: 'local', path: p.dir}, marketplaceSource: source(state.marketplace), installPolicy: 'AVAILABLE', authPolicy: 'ON_USE'}
+    out({installed: row ? [row] : [], available: []})
+  } else if (command === 'mcp list --json') {
+    const p = installed('agent-plugins')
+    out(Object.entries(p ? p.servers : {}).map(([name, server]) => ({name, enabled: true, transport: {type: 'streamable_http', url: server.url}})))
+  } else fail('the stub has no answer for: ' + command, 2)
+}
+
+if (command === '--version') out(config.version)
+else ({copilot, claude, codex})[config.cli]()
 `
 
 const VERSIONS = {copilot: (v) => `GitHub Copilot CLI ${v}.`, claude: (v) => `${v} (Claude Code)`, codex: (v) => `codex-cli ${v}`}
 const HOMES = {copilot: 'COPILOT_HOME', claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME'}
 
-// Writes a stub for each app in versions, into a bin folder that holds nothing else, beside a folder that holds git.
-function stubs(t, versions, extra = {}) {
+// A caller with a stand-in for each app in versions, and with sign-ins wherever a CLI or git could look: token
+// variables, a gh on PATH, a credential helper in git's config, a session bus, and a project around its working and
+// temporary folders. repo, from github(), is the repository that owner/repo names.
+function stubs(t, versions, {all = {}, repo, ...each} = {}) {
   const dir = temporary(t)
-  const [bin, tools, home, log] = ['bin', 'tools', 'home', 'calls.jsonl'].map((name) => join(dir, name))
-  for (const folder of [bin, tools, home]) mkdirSync(folder)
-  writeFileSync(log, '')
-  // git refuses https, so no test reaches GitHub, and owner/repo resolves only where a test maps it to a bare clone
-  writeFileSync(join(home, '.gitconfig'), `[protocol "https"]\n\tallow = never\n${extra.gitconfig ?? ''}`)
-  symlinkSync(which('git'), join(tools, 'git'))
+  const caller = join(dir, `caller-${MARKER}`)
+  const [bin, tools, home, project] = ['bin', 'tools', 'home', 'project'].map((name) => join(caller, name))
+  for (const folder of [bin, tools, home, join(project, 'tmp')]) mkdirSync(folder, {recursive: true})
+  const logs = Object.fromEntries(['calls', 'git', 'sentinels'].map((name) => [name, join(dir, `${name}.jsonl`)]))
+  for (const log of Object.values(logs)) writeFileSync(log, '')
+  executable(join(tools, 'gh'), sentinel(logs.sentinels, 'gh', `gho_${MARKER}`))
+  const helper = join(home, 'credential-helper')
+  executable(helper, sentinel(logs.sentinels, 'credential helper', `username=sentinel\npassword=gho_${MARKER}`))
+  writeFileSync(join(home, '.gitconfig'), `[credential]\n\thelper = ${helper}\n`)
+  const map = repo === undefined ? {} : Object.fromEntries([REPO, `${REPO}.git`].map((path) => [`https://github.com/${path}`, repo.bare]))
+  executable(join(tools, 'git'), GIT({real: which('git'), setsid: which('setsid'), log: logs.git, map}))
+  writeFileSync(join(bin, 'package.json'), '{"type": "commonjs"}\n')
   for (const [cli, version] of Object.entries(versions)) {
-    const config = {cli, home: HOMES[cli], version: VERSIONS[cli](version), log, repos: {}, heads: false, ...extra.all, ...extra[cli]}
-    writeFileSync(join(bin, cli), `#!${process.execPath}\nconst config = ${JSON.stringify(config)}\n${STUB}`)
-    chmodSync(join(bin, cli), 0o755)
+    const config = {cli, home: HOMES[cli], version: VERSIONS[cli](version), log: logs.calls, repos: {}, ...all, ...each[cli]}
+    executable(join(bin, cli), `#!/usr/bin/env node\n'use strict'\nconst config = ${JSON.stringify(config)}\n${STUB}`)
   }
-  const calls = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
-  const run = (args, env = {}, cwd = root) => spawnSync(process.execPath, [join(root, 'scripts/dry-run.mjs'), ...args], {
-    cwd,
-    env: {...withoutGitVariables(process.env), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), PATH: `${bin}${delimiter}${tools}`, ...env},
-    encoding: 'utf8',
-  })
-  return {home, calls, run}
+  const env = {
+    PATH: [bin, tools].join(delimiter),
+    HOME: home,
+    TMPDIR: join(project, 'tmp'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_RUNTIME_DIR: join(home, 'run'),
+    DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(home, 'bus')}`,
+    SSH_AUTH_SOCK: join(home, 'agent.sock'),
+    GH_TOKEN: `gho_${MARKER}`,
+    GITHUB_TOKEN: `ghp_${MARKER}`,
+    COPILOT_GITHUB_TOKEN: `gho_${MARKER}`,
+    GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'credential.helper',
+    GIT_CONFIG_VALUE_0: helper,
+  }
+  const read = (log) => () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const run = (args, extra = {}, cwd = project, node = []) => spawnSync(process.execPath, [...node, join(root, 'scripts/dry-run.mjs'), ...args], {cwd, env: {...env, ...extra}, encoding: 'utf8'})
+  return {calls: read(logs.calls), gits: read(logs.git), sentinels: read(logs.sentinels), run}
 }
 
-// A stand-in for the GitHub repository. For git, owner/repo resolves to a bare clone of a repository with two commits.
+// A stand-in for the GitHub repository: a bare clone of a repository with two commits, which stubs() maps owner/repo to.
 // The second commit raises the version, so a check against the first commit's files fails.
 function github(t) {
   const dir = temporary(t)
@@ -166,11 +276,10 @@ function github(t) {
   const second = commit(work, 'second')
   const bare = join(dir, 'bare.git')
   git(['clone', '-q', '--bare', work, bare], dir)
-  const gitconfig = `[url "${bare}"]\n\tinsteadOf = https://github.com/${REPO}\n`
-  return {work, bare, first, second, gitconfig}
+  return {work, bare, first, second}
 }
 
-test('an owner/repo source needs a full --sha, and --sha needs an owner/repo source', (t) => {
+test('an owner/repo source needs a full --sha, and --sha needs an owner/repo source', LINUX, (t) => {
   const {calls, run} = stubs(t, PINNED)
   const sha = 'a'.repeat(40)
   for (const args of [['--source', REPO], ['--source', REPO, '--sha', sha.slice(0, 12)], ['--sha', sha]]) {
@@ -181,18 +290,18 @@ test('an owner/repo source needs a full --sha, and --sha needs an owner/repo sou
   assert.deepEqual(calls(), [], 'no CLI ran')
 })
 
-test('an owner/repo source runs no CLI unless main on GitHub names --sha', (t) => {
+test('an owner/repo source runs no CLI unless main on GitHub names --sha', LINUX, (t) => {
   const repo = github(t)
-  const {calls, run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}}, gitconfig: repo.gitconfig})
+  const {calls, run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}}, repo})
   const result = run(['--source', REPO, '--sha', repo.first])
   assert.equal(result.status, 1)
   assert.ok(result.stderr.includes(repo.second) && result.stderr.includes(repo.first), result.stderr)
   assert.deepEqual(calls(), [])
 })
 
-test('an owner/repo source validates a clone at --sha, installs from owner/repo, and leaves the caller alone', (t) => {
+test("an owner/repo source validates a clone at --sha, installs from owner/repo, and leaves the caller's repository alone", LINUX, (t) => {
   const repo = github(t)
-  const {home, calls, run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}, heads: true}, gitconfig: repo.gitconfig})
+  const {calls, run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}, heads: true}, repo})
   // a caller repository whose GIT_ variables, as a pre-commit hook sets them, name its own index
   const caller = temporary(t)
   writeFileSync(join(caller, 'caller.txt'), 'caller\n')
@@ -209,31 +318,57 @@ test('an owner/repo source validates a clone at --sha, installs from owner/repo,
   assert.ok(!existsSync(validated[0].args[2]), 'the scratch clone is gone')
   const added = log.filter((call) => (call.args[1] === 'marketplace' && call.args[2] === 'add') || call.args.includes('--marketplace'))
   assert.deepEqual(added.map((call) => `${call.cli} ${call.args.at(-1)}`), ['copilot', 'copilot', 'claude', 'claude', 'codex', 'codex'].map((cli) => `${cli} ${REPO}`))
-  for (const key of ['home', 'vendor']) {
-    const folders = Object.groupBy(log, (call) => call[key])
-    assert.deepEqual(Object.values(folders).map((calls) => new Set(calls.map((call) => call.cli)).size), [1, 1, 1], `each app has a ${key} of its own`)
-  }
-  for (const call of log) {
-    assert.ok(!existsSync(call.home) && !existsSync(call.vendor), `${call.cli} ran in homes that are gone`)
-    assert.notEqual(call.home, home, `${call.cli} ran in a home of its own`)
-    assert.deepEqual(call.keys.filter((key) => key.startsWith('GIT_') || key.startsWith('XDG_')), [], `${call.cli} saw no GIT_ or XDG_ variable`)
-    assert.ok(call.bus.startsWith(`unix:path=${call.home}`), `${call.cli} saw no session bus`)
-  }
   assert.ok(readFileSync(join(caller, '.git/index')).equals(index), "the caller's index")
   assert.equal(git(['status', '--porcelain=v1'], caller), 'A  caller.txt')
 })
 
-test('an owner/repo source fails when main moves during the run', (t) => {
+test("the apps and git get none of the caller's sign-ins, settings or folders", LINUX, (t) => {
+  const repo = github(t)
+  const {calls, gits, sentinels, run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}, heads: true}, repo})
+  const result = run(['--source', REPO, '--sha', repo.second])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const apps = calls()
+  const log = [...apps, ...gits()]
+  assert.deepEqual([...new Set(log.map((call) => call.cli))].sort(), ['claude', 'codex', 'copilot', 'git'])
+  assert.deepEqual(sentinels(), [], 'no process reached gh or the credential helper')
+  for (const call of log) {
+    const what = `${call.cli} ${call.args.join(' ')}`
+    assert.deepEqual(Object.keys(call.env).filter((key) => call.env[key].includes(MARKER)), [], `${what} saw none of the caller's variables`)
+    for (const folder of [call.cwd, call.tmp, call.env.HOME]) assert.ok(!folder.includes(MARKER) && !existsSync(folder), `${what} used ${folder}, a folder of its own that is gone`)
+  }
+  for (const call of gits()) assert.match(call.probe.stderr, /terminal prompts disabled/, `git ${call.args.join(' ')} could reach no credential helper and no prompt`)
+  for (const call of apps) {
+    assert.deepEqual(call.cwdEntries, [], `${call.cli} ran in an empty folder`)
+    assert.ok(call.env.DBUS_SESSION_BUS_ADDRESS !== undefined && !call.busExists, `${call.cli} saw no session bus`)
+    assert.ok(!existsSync(call.env[HOMES[call.cli]]), `${call.cli}'s vendor home is gone`)
+  }
+  for (const call of apps.filter((call) => call.cli === 'copilot')) assert.equal(call.gh, 'ENOENT', 'Copilot CLI finds no gh')
+  for (const pick of [(call) => call.env.HOME, (call) => call.env[HOMES[call.cli]], (call) => call.cwd, (call) => call.tmp]) {
+    const folders = Object.values(Object.groupBy(apps, (call) => call.cli)).map((calls) => new Set(calls.map(pick)))
+    assert.ok(folders.every((set) => set.size === 1), 'each app keeps one home, vendor home, working folder and temporary folder')
+    assert.equal(new Set(folders.map((set) => [...set][0])).size, 3, 'each app has a home, vendor home, working folder and temporary folder of its own')
+  }
+})
+
+test('the dry run refuses to run off Linux, before any app runs', (t) => {
+  const {calls, run} = stubs(t, PINNED)
+  const result = run([], {}, undefined, ['--import', 'data:text/javascript,Object.defineProperty(process,%22platform%22,%7Bvalue:%22darwin%22%7D)'])
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.match(result.stderr, /only on Linux/)
+  assert.deepEqual(calls(), [])
+})
+
+test('an owner/repo source fails when main moves during the run', LINUX, (t) => {
   const repo = github(t)
   const moveMain = ['--git-dir', repo.bare, 'update-ref', 'refs/heads/main', repo.first]
-  const {run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}}, codex: {moveMain}, gitconfig: repo.gitconfig})
+  const {run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}}, codex: {moveMain}, repo})
   const result = run(['--source', REPO, '--sha', repo.second])
   for (const line of LINES) assert.match(result.stdout, line)
   assert.equal(result.status, 1)
   assert.ok(result.stderr.includes(`moved to ${repo.first}`), result.stderr)
 })
 
-test('--require-all refuses a missing or unpinned CLI before any install, and a plain run skips a missing one', (t) => {
+test('--require-all refuses a missing or unpinned CLI before any install, and a plain run skips a missing one', LINUX, (t) => {
   const {calls, run} = stubs(t, {copilot: PINNED.copilot, claude: '2.1.338'})
   const refused = run(['--require-all'])
   assert.equal(refused.status, 1)
