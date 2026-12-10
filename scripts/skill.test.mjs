@@ -477,7 +477,9 @@ const RULES = [
       assert.match(rule, /Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size\./)
       const minutes = contract.upload.link_seconds / 60
       assert.ok(rule.includes(`The link was made ${minutes} minutes before its \`expires_at\`.`), 'when the link was made')
-      assert.match(rule, /If a matching file's `added_at` is no earlier than that, the file is there\./)
+      assert.match(rule, /If a matching file's `added_at` is later than that, the file is there\./)
+      // this upload can't have added a file at the moment the link was made
+      assert.doesNotMatch(rule, /no earlier|or later|or after|same (time|moment)/i)
       assert.match(rule, /Otherwise, the file isn't there, even if an older file matches\./)
       inOrder(after(rule, 'Otherwise'), [
         'Then call `create_upload_link` again with the same `filename`.',
@@ -490,7 +492,10 @@ const RULES = [
       "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then don't report success and don't get a new link. Tell the person what you found.",
       landed('and pass each `next_cursor` back as `cursor` until it is null.', 'and read its first page.'),
       landed("and whose `size_bytes` is your file's size.", 'whatever its `size_bytes`.'),
-      landed("If a matching file's `added_at` is no earlier than that, the file is there.", 'If a file matches, whatever its `added_at`, the file is there.'),
+      landed("If a matching file's `added_at` is later than that, the file is there.", 'If a file matches, whatever its `added_at`, the file is there.'),
+      // a file added at the moment the link was made counts
+      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. The link was made 10 minutes before its `expires_at`. If a matching file's `added_at` is no earlier than that, the file is there. Otherwise, the file isn't there, even if an older file matches. Then call `create_upload_link` again with the same `filename`. Send the same file with the new link. Tell the person what that upload returns. Mawsom attaches a file with the same name and content only once, so sending it again adds no second copy.",
+      landed('the file is there.', 'the file is there. So is a file added at the same moment.'),
       landed('even if an older file matches.', 'unless an older file matches.'),
       landed('Then call `create_upload_link` again with the same `filename`.', 'Then run the same command again, with the same link.'),
       landed('again with the same `filename`.', 'again with a new `filename`.'),
