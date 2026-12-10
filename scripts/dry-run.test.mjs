@@ -302,6 +302,15 @@ test('an owner/repo source needs a full --sha, and --sha needs an owner/repo sou
   assert.deepEqual(calls(), [], 'no CLI ran')
 })
 
+test('a relative folder shaped like owner/repo is a folder source', LINUX, (t) => {
+  const {run} = stubs(t, PINNED)
+  const caller = temporary(t)
+  cpSync(root, join(caller, 'fixtures/healthy'), {recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path))})
+  const result = run(['--source', 'fixtures/healthy'], {}, caller)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  for (const line of LINES) assert.match(result.stdout, line)
+})
+
 test('an owner/repo source runs no CLI unless main on GitHub names --sha', LINUX, (t) => {
   const repo = github(t)
   const {calls, run} = stubs(t, PINNED, {all: {repos: {[REPO]: repo.work}}, repo})
