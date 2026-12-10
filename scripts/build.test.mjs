@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename, join} from 'node:path'
 import {test} from 'node:test'
@@ -64,6 +64,7 @@ function entries(dir, folder = '') {
 }
 
 function files(dir, folder = '') {
+  assert.equal(realpathSync(join(dir, folder)), join(realpathSync(dir), folder), `${folder} is reached through a symbolic link`)
   return entries(join(dir, folder))
     .map(({path, entry}) => {
       assert.ok(entry.isFile(), `${path} is not a regular file`)
@@ -80,9 +81,9 @@ function content(dir, path) {
 const tree = (dir) => Object.fromEntries(entries(dir).map(({path}) => [path, content(dir, path)]))
 
 function workingTree(dir = root) {
-  return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], dir)
-    .split('\0')
-    .filter((path) => path !== '' && lstatSync(join(dir, path), {throwIfNoEntry: false}) !== undefined)
+  const list = (args) => git([...args, '-z'], dir).split('\0').filter((path) => path !== '')
+  const deleted = list(['diff', '--name-only', '--diff-filter=D'])
+  return list(['ls-files', '--cached', '--others', '--exclude-standard']).filter((path) => !deleted.includes(path))
 }
 
 function temporary(t) {
