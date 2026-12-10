@@ -63,7 +63,9 @@ export function readSource(root, overrides = {}) {
   if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
   if (overrides.name !== undefined) source.name = source.marketplace = overrides.name
   source.serverUrl = serverAddress(source.serverUrl, overrides.dev === true)
-  if (typeof source.name !== 'string' || !NAME.test(source.name)) throw new Error(`name must match ${NAME}: ${source.name}`)
+  if (typeof source.name !== 'string' || source.name.length > 64 || !NAME.test(source.name)) {
+    throw new Error(`name must match ${NAME} and have at most 64 characters: ${source.name}`)
+  }
   checkApps(source.apps)
   if (!FRONTMATTER.test(source.skill)) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
   return source
