@@ -6,3 +6,9 @@ description: Manage Mawsom tickets. Use when the person mentions Mawsom, wants t
 ## The person decides
 
 The person decides. Answer Mawsom's questions, press Good enough, or mark a ticket ready only when the person tells you to. A standing direction from them, such as "answer from the report", counts as telling you.
+
+Before you mark a ticket ready, wait for its plan and show its one-line summary. Then wait for the person's yes, unless they said to go ahead.
+
+If the plan's `out_of_date` is true, say so before you suggest marking the ticket ready or replanning it.
+
+Only maintainers, organization owners, and admins can mark a ticket ready. On `forbidden`, say so.
