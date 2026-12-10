@@ -374,15 +374,29 @@ test('a tested record needs the app version, the plugin version and the date', (
   assert.deepEqual(readSource(dir).tested, {vscode: {app: '1.149.0', plugin: '1.0.0', date: '2026-12-20'}})
 })
 
-test('the skill copy needs the frontmatter of source/skill.md', (t) => {
+test('the skill copy needs frontmatter in source/skill.md with one name on one line', (t) => {
   // in a temporary copy whose source/skill.md has no frontmatter, readSource throws /skill/
   const dir = copy(t)
   writeFileSync(join(dir, 'source/skill.md'), '## The person decides\n')
   assert.throws(() => readSource(dir), /skill/)
-  // with frontmatter that names the skill second, the copy's frontmatter starts with name, then the other fields
+  // so it does for frontmatter with no name, with two names, or with a name whose value goes on past its line,
+  // because only a YAML parser can tell where that value ends
+  for (const fields of [
+    'description: Manage tickets.\n',
+    'name: other\nname: skill\n',
+    'name:\n  other\n',
+    'name: other\n\n  skill\n',
+    'name: >-\n  other\n',
+    'name: |\n  other\n  # skill\n',
+    'name: "other\n  skill"\n',
+  ]) {
+    writeFileSync(join(dir, 'source/skill.md'), `---\n${fields}---\n\nText\n`)
+    assert.throws(() => readSource(dir), /skill/, JSON.stringify(fields))
+  }
+  // with frontmatter that names the skill second, the copy sets the name where it stands
   writeFileSync(join(dir, 'source/skill.md'), '---\ndescription: Manage tickets.\nname: other\n---\n\n## The person decides\n')
   assert.equal(build(['scripts/build.mjs'], dir).status, 0)
-  assert.ok(read(dir, 'plugins/claude/skills/mawsom/SKILL.md').startsWith('---\nname: mawsom\ndescription: Manage tickets.\n---\n'))
+  assert.ok(read(dir, 'plugins/claude/skills/mawsom/SKILL.md').startsWith('---\ndescription: Manage tickets.\nname: mawsom\n---\n'))
 })
 
 test('the skill copy keeps the source text and sets only its name', (t) => {
@@ -397,11 +411,14 @@ test('the skill copy keeps the source text and sets only its name', (t) => {
   const crlf = copyOf('---\r\nname: other\r\ndescription: Manage tickets.\r\n---\r\n\r\n## The person decides\r\n')
   assert.ok(crlf.startsWith('---\r\nname: mawsom\r\ndescription: Manage tickets.\r\n---\r\n\r\n## The person decides\r\n\r\n## Sign in\r\n'), JSON.stringify(crlf))
   assert.doesNotMatch(crlf, /[^\r]\n/)
-  // a name with a space before the colon, in quotes, or with its value on the next lines is replaced
-  for (const name of ['name : other\n', '"name": other\n', "'name': other\n", 'name: >-\n  other\n  skill\n']) {
+  // a name with a space before the colon, a quoted name, or a quoted value is replaced
+  for (const name of ['name : other\n', '"name": other\n', "'name': other\n", 'name: "other #1"\n', "name: 'other''s'\n"]) {
     const copied = copyOf(`---\n${name}description: Manage tickets.\n---\n\nText\n`)
     assert.ok(copied.startsWith('---\nname: mawsom\ndescription: Manage tickets.\n---\n\nText\n\n## Sign in\n'), JSON.stringify(copied))
   }
+  // comments and blank lines around the name, and a comment after its value, stay as they are
+  const kept = copyOf("---\n# The skill's id.\nname: other # set by the build\n  # kept\n\ndescription: Manage tickets.\n---\n\nText\n")
+  assert.ok(kept.startsWith("---\n# The skill's id.\nname: mawsom # set by the build\n  # kept\n\ndescription: Manage tickets.\n---\n\nText\n\n## Sign in\n"), JSON.stringify(kept))
   // a body that starts with an indented code block keeps its indentation
   const code = copyOf('---\nname: other\n---\n\n    indented code\n\nText\n')
   assert.ok(code.startsWith('---\nname: mawsom\n---\n\n    indented code\n\nText\n\n## Sign in\n'), JSON.stringify(code))
