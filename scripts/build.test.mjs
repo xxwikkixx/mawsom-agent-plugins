@@ -121,6 +121,13 @@ function assertInOrder(text, parts) {
   }
 }
 
+function signIn(dir, copy) {
+  const source = read(dir, 'source/skill.md').trimEnd()
+  assert.ok(copy.startsWith(source), 'the copy starts with source/skill.md')
+  assert.ok(copy.slice(source.length).startsWith('\n\n## Sign in\n'), 'a ## Sign in section follows source/skill.md')
+  return copy.slice(source.length + '\n\n## Sign in\n'.length)
+}
+
 test('the committed plugin files are exactly what the generator writes', (t) => {
   // spawnSync('node', ['scripts/build.mjs', '--check']).status === 0
   const check = build(['scripts/build.mjs', '--check'])
@@ -190,10 +197,10 @@ test('every manifest names one plugin, one version and one address', () => {
   // .mcp.json mcpServers deepEqual {[name]: {type: 'http', url: serverUrl}}
   assert.deepEqual(json(root, 'plugins/claude/.mcp.json').mcpServers, {[name]: {type: 'http', url: serverUrl}})
   // the skill's Sign in section names that address and the browser, and no app
-  const signIn = read(root, `plugins/agent-plugins/skills/${name}/SKILL.md`).split('\n## Sign in\n')[1]
-  assert.ok(signIn.includes(`\`${serverUrl}\``))
-  assert.match(signIn, /browser/)
-  assert.doesNotMatch(signIn, /copilot|vs ?code|claude|codex/i)
+  const section = signIn(root, read(root, `plugins/agent-plugins/skills/${name}/SKILL.md`))
+  assert.ok(section.includes(`\`${serverUrl}\``))
+  assert.match(section, /browser/)
+  assert.doesNotMatch(section, /copilot|vs ?code|claude|codex/i)
 })
 
 test("the release files name Mawsom's production address, repository and VS Code link", (t) => {
@@ -262,11 +269,20 @@ test('the plugins carry only a manifest, an address and the skill', () => {
   // the two SKILL.md files are byte-identical
   const skill = (folder) => readFileSync(join(root, folder, 'skills/mawsom/SKILL.md'))
   assert.ok(skill('plugins/agent-plugins').equals(skill('plugins/claude')))
-  // each copy is source/skill.md, whose frontmatter starts with its name, followed by a ## Sign in section
-  const generated = skill('plugins/claude').toString('utf8')
-  const source = read(root, 'source/skill.md').trimEnd()
-  assert.ok(generated.startsWith(source))
-  assert.ok(generated.slice(source.length).startsWith('\n\n## Sign in\n'))
+  // each copy is source/skill.md, which names the skill mawsom, followed by a ## Sign in section
+  signIn(root, skill('plugins/claude').toString('utf8'))
+})
+
+test('a skill source with a final blank line or CRLF line endings passes the skill checks', (t) => {
+  // in temporary copies whose source/skill.md gains a final blank line, or CRLF line endings, the build succeeds,
+  // and each copy is that source followed by a ## Sign in section
+  for (const edit of [(skill) => `${skill}\n`, (skill) => skill.replaceAll('\n', '\r\n')]) {
+    const dir = copy(t)
+    writeFileSync(join(dir, 'source/skill.md'), edit(read(dir, 'source/skill.md')))
+    const run = build(['scripts/build.mjs'], dir)
+    assert.equal(run.status, 0, run.stderr)
+    for (const folder of ['plugins/agent-plugins', 'plugins/claude']) signIn(dir, read(dir, `${folder}/skills/mawsom/SKILL.md`))
+  }
 })
 
 test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --dev', (t) => {
