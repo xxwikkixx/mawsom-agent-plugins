@@ -67,6 +67,7 @@ export function readSource(root, overrides = {}) {
     throw new Error(`name must match ${NAME} and have at most 64 characters: ${source.name}`)
   }
   checkApps(source.apps)
+  checkTested(source.tested)
   if (!FRONTMATTER.test(source.skill)) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
   return source
 }
@@ -98,6 +99,13 @@ function checkApps(apps) {
   for (const id of given) {
     if (!ids.includes(id)) throw new Error(`apps names ${id}, which isn't one of ${ids.join(', ')}`)
     if (!STATES.includes(apps[id])) throw new Error(`apps gives ${id} the state ${apps[id]}, which isn't one of ${STATES.join(', ')}`)
+  }
+}
+
+function checkTested(tested) {
+  for (const [id, record] of Object.entries(tested)) {
+    const missing = ['app', 'plugin', 'date'].find((field) => typeof record?.[field] !== 'string' || record[field] === '')
+    if (missing !== undefined) throw new Error(`tested.${id} needs a non-empty ${missing}`)
   }
 }
 
