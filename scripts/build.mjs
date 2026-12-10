@@ -1,3 +1,4 @@
+import {isUtf8} from 'node:buffer'
 import {existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs'
 import {BlockList, isIP} from 'node:net'
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
@@ -58,8 +59,8 @@ export const APPS = Object.freeze([
 
 export function readSource(root, overrides = {}) {
   const source = {
-    ...JSON.parse(readFileSync(join(root, 'source/mawsom.json'), 'utf8')),
-    skill: readFileSync(join(root, 'source/skill.md'), 'utf8'),
+    ...JSON.parse(readText(root, 'source/mawsom.json')),
+    skill: readText(root, 'source/skill.md'),
   }
   const nameLine = `name: ${source.name}`
   if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
@@ -75,6 +76,13 @@ export function readSource(root, overrides = {}) {
   checkTested(source.tested)
   checkSkill(source.skill, nameLine)
   return source
+}
+
+function readText(root, path) {
+  const bytes = readFileSync(join(root, path))
+  const text = bytes.toString('utf8')
+  if (!isUtf8(bytes) || text.startsWith('\uFEFF')) throw new Error(`${path} must be saved as UTF-8 without a byte-order mark`)
+  return text
 }
 
 function checkServerUrl(serverUrl, dev) {
@@ -281,7 +289,7 @@ function main(args) {
     console.log(description(source))
     return
   }
-  const files = render(source, readFileSync(join(ROOT, 'README.md'), 'utf8'))
+  const files = render(source, readText(ROOT, 'README.md'))
   if (values.check) {
     const stale = [...files].flatMap(([path, text]) => {
       if (!existsSync(join(ROOT, path))) return [`${path} is missing`]
