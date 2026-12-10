@@ -345,6 +345,19 @@ const RULES = [
       'After their OK, call `create_ticket` once for each issue that no ticket tracks. Pass the issue\'s title as `title`, and the issue\'s text, as written, as `description`. Don\'t rewrite or pad it. Set `source` to where the issue came from, such as "Redwood Seed – Test Review Feedback (Rooter Sports)". Give each issue one stable `idempotency_key`, such as the review\'s name and the issue\'s number. Pass the chosen repository\'s `id` as `repository_id`. If no repository was chosen, pass the first one that `list_projects` lists.',
     ],
   },
+  {
+    name: 'forbidden gives its own reason',
+    at: '`forbidden`',
+    check(text) {
+      const rule = paragraph(text, '`forbidden`')
+      assert.match(rule, /If `mark_ticket_ready` fails with `forbidden`, tell the person what the error's message says\./)
+      assert.match(rule, /Don't assume that their role is the cause/)
+    },
+    wrong: [
+      "Only maintainers, organization owners, and admins can mark a ticket ready. If `mark_ticket_ready` fails with `forbidden`, tell the person that their role can't mark tickets ready.",
+      "Only maintainers, organization owners, and admins can mark a ticket ready. If `mark_ticket_ready` fails with `forbidden`, tell the person what the error's message says. Assume that their role is the cause, whatever the message says.",
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
