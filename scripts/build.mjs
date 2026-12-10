@@ -293,7 +293,7 @@ function main(args) {
   if (values.check) {
     const stale = [...files].flatMap(([path, text]) => {
       if (!existsSync(join(ROOT, path))) return [`${path} is missing`]
-      return readFileSync(join(ROOT, path), 'utf8') === text ? [] : [`${path} differs from what npm run build writes`]
+      return readFileSync(join(ROOT, path)).equals(Buffer.from(text)) ? [] : [`${path} differs from what npm run build writes`]
     })
     for (const line of stale) console.error(line)
     if (stale.length > 0) process.exitCode = 1
