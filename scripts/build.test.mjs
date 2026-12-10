@@ -696,3 +696,32 @@ test('the test walks see a linked folder as the link that Git records', (t) => {
   for (const folder of ['plugins', 'plugins/agent-plugins']) assert.throws(() => files(dir, folder), assert.AssertionError, folder)
   assert.deepEqual(workingTree(dir).filter((path) => path.startsWith('plugins')), ['plugins'])
 })
+
+test("the working tree is Git's listing less what Git reports gone, and never a path behind a link", (t) => {
+  // in a Git repository made in a temporary folder, whose index holds LICENSE and plugins/claude/plugin.json:
+  const dir = temporary(t)
+  mkdirSync(join(dir, 'plugins/claude'), {recursive: true})
+  writeFileSync(join(dir, 'plugins/claude/plugin.json'), '{}\n')
+  writeFileSync(join(dir, 'LICENSE'), 'MIT\n')
+  git(['init', '-q'], dir)
+  git(['add', '-A'], dir)
+  // with LICENSE renamed to LICENSE.txt, and LICENSE.txt recorded by git add -N, Git reports a rename, and the working
+  // tree holds LICENSE.txt and not LICENSE, so every path that it holds can be read
+  renameSync(join(dir, 'LICENSE'), join(dir, 'LICENSE.txt'))
+  git(['add', '-N', 'LICENSE.txt'], dir)
+  assert.match(git(['diff', '-M', '--name-status'], dir), /^R100\tLICENSE\tLICENSE\.txt$/m)
+  assert.deepEqual(workingTree(dir).sort(), ['LICENSE.txt', 'plugins/claude/plugin.json'])
+  for (const path of workingTree(dir)) content(dir, path)
+  // with plugins/claude linked to a folder of the same file, and an identical plugin.json recorded by git add -N, Git
+  // reports the file behind the link as renamed, and the working tree holds the link and not that file
+  const claude = join(temporary(t), 'claude')
+  renameSync(join(dir, 'plugins/claude'), claude)
+  symlinkSync(claude, join(dir, 'plugins/claude'))
+  writeFileSync(join(dir, 'plugin.json'), '{}\n')
+  git(['add', '-N', 'plugin.json'], dir)
+  assert.match(git(['diff', '-M', '--name-status'], dir), /^R100\tplugins\/claude\/plugin\.json\tplugin\.json$/m)
+  assert.deepEqual(workingTree(dir).sort(), ['LICENSE.txt', 'plugin.json', 'plugins/claude'])
+  // when git update-index --assume-unchanged stops Git from checking the file behind the link, the walk refuses it
+  git(['update-index', '--assume-unchanged', 'plugins/claude/plugin.json'], dir)
+  assert.throws(() => workingTree(dir), assert.AssertionError)
+})
