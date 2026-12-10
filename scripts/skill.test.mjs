@@ -200,6 +200,9 @@ const PASS_CALLS = [
 const forEachPassCall = (wrong) => PASS_CALLS.map(([, begins]) => ({at: begins, text: `${begins} ${wrong}`}))
 // The skill's bullet on whether an upload landed, with one meaning changed.
 const landed = (from, to) => paragraph(skill, 'whether an upload landed').replace(from, to)
+// The upload_in_progress bullet as the server's own advice has it, and a copy of it with one meaning changed.
+const IN_PROGRESS = "On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Wait for it to end. Then call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. If the file is there, stop. Otherwise, run the same command again, because Mawsom frees the link when an upload fails. If the command then fails with `upload_link_expired` or `upload_link_used`, get a new link."
+const inProgress = (from, to) => IN_PROGRESS.replace(from, to)
 
 // Each check throws when the skill breaks its rule. Each wrong copy replaces the bullet that holds the rule's tokens, or
 // the tokens that the copy names. It reverses one meaning and keeps every other phrase that the check looks for.
@@ -302,32 +305,44 @@ const RULES = [
     at: '`upload_in_progress`',
     check(text) {
       const rule = paragraph(text, '`upload_in_progress`')
-      inOrder(rule, ['still running', 'Wait for it to end', '`list_ticket_files`', "get a new link only if the file isn't there."])
       assert.match(rule, /(don't|do not|never) get a new link while it runs/i)
-      assert.match(rule, /Never use the old link again, because the first upload may have used it\./)
-      assert.doesNotMatch(rule, /(don't|do not|never) wait|same command/i)
-      assert.ok(!rule.includes('`upload_link_used`'))
+      // the server's own advice runs the same command again, so the skill never rules out the old link
+      assert.doesNotMatch(rule, /(don't|do not|never) wait|old link/i)
+      inOrder(rule, [
+        'still running',
+        'Wait for it to end.',
+        'Then call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null.',
+        'If the file is there, stop.',
+        'Otherwise, run the same command again, because Mawsom frees the link when an upload fails.',
+        'If the command then fails with `upload_link_expired` or `upload_link_used`, get a new link.',
+      ])
     },
     wrong: [
       "On `upload_in_progress`, the first upload is still running, so get a new link while it runs, then call `list_ticket_files`, and run the same command again if the file isn't there.",
-      // the old link again
-      "On `upload_in_progress`, the link's first upload is still running. Wait for it to end, then call `list_ticket_files`. Don't get a new link while it runs. If the file isn't there, run the same command again.",
-      "On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Wait for it to end. Then call `list_ticket_files`, and get a new link only if the file isn't there. Before you get one, use the old link again, because the first upload may have failed.",
-      // the file list before the first upload ends
-      "On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Don't wait for it to end. Then call `list_ticket_files`, and get a new link only if the file isn't there. Never use the old link again, because the first upload may have used it.",
+      // never the old link, against the server's advice
+      "On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Wait for it to end. Then call `list_ticket_files`, and get a new link only if the file isn't there. Never use the old link again, because the first upload may have used it.",
+      inProgress('Otherwise, run the same command again, because Mawsom frees the link when an upload fails.', 'Otherwise, get a new link, because the first upload may have used this one.'),
+      inProgress('Wait for it to end. Then call', "Don't wait for it to end. Then call"),
+      inProgress('and pass each `next_cursor` back as `cursor` until it is null.', 'and read its first page.'),
+      inProgress('If the file is there, stop. Otherwise, run the same command again,', 'Whether or not the file is there, run the same command again,'),
+      inProgress('`upload_link_used`, get a new link.', '`upload_link_used`, run it again.'),
     ],
   },
   {
-    name: 'every resend after the file list takes a new link',
+    name: 'only upload_in_progress runs the same command after the file list',
     at: '`upload_link_used`',
     check(text) {
-      const bullets = section(text, 'Attach files').split(/\n(?=\s*- )/).filter((bullet) => bullet.includes('`list_ticket_files`'))
+      const bullets = section(text, 'Attach files').split(/\n(?=\s*- )/)
+        .filter((bullet) => bullet.includes('`list_ticket_files`') && !bullet.includes('On `upload_in_progress`'))
       assert.ok(bullets.length > 1, 'bullets that call list_ticket_files')
       for (const bullet of bullets) assert.doesNotMatch(bullet, /same command|same link/i)
+      assert.match(paragraph(text, 'curl shows only the HTTP status'), /call `list_ticket_files` after any failure, and get a new link only if the file isn't there\./)
     },
     wrong: [
       "On `upload_link_used`, or no response at all, call `list_ticket_files` first, and get a new link only if the file isn't there. After no response at all, run the same command again first.",
       {at: 'curl shows only the HTTP status', text: "On curl older than 7.76, write `--fail` in place of `--fail-with-body`. With `--fail`, curl shows only the HTTP status of a failed upload, so call `list_ticket_files` after any failure, and run the same command again if the file isn't there."},
+      // no step after the file list
+      {at: 'curl shows only the HTTP status', text: 'On curl older than 7.76, write `--fail` in place of `--fail-with-body`. With `--fail`, curl shows only the HTTP status of a failed upload, so call `list_ticket_files` after any failure.'},
     ],
   },
   {
@@ -504,7 +519,7 @@ const RULES = [
       assert.doesNotMatch(rule, /no earlier|or later|or after|same (time|moment)/i)
       assert.match(rule, /Otherwise, the file isn't there, even if an older file matches\./)
       inOrder(after(rule, 'Otherwise'), [
-        'Then call `create_upload_link` again with the same `filename`.',
+        'To get a new link, call `create_upload_link` again with the same `filename`.',
         'Send the same file with the new link.',
         'Tell the person what that upload returns.',
       ])
@@ -519,7 +534,9 @@ const RULES = [
       "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. The link was made 10 minutes before its `expires_at`. If a matching file's `added_at` is no earlier than that, the file is there. Otherwise, the file isn't there, even if an older file matches. Then call `create_upload_link` again with the same `filename`. Send the same file with the new link. Tell the person what that upload returns. Mawsom attaches a file with the same name and content only once, so sending it again adds no second copy.",
       landed('the file is there.', 'the file is there. So is a file added at the same moment.'),
       landed('even if an older file matches.', 'unless an older file matches.'),
-      landed('Then call `create_upload_link` again with the same `filename`.', 'Then run the same command again, with the same link.'),
+      landed('To get a new link, call `create_upload_link` again with the same `filename`.', 'To get a new link, run the same command again, with the same link.'),
+      // a new link after every file-list check, upload_in_progress's too, against the server's advice
+      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. The link was made 10 minutes before its `expires_at`. If a matching file's `added_at` is later than that, the file is there. Otherwise, the file isn't there, even if an older file matches. Then call `create_upload_link` again with the same `filename`. Send the same file with the new link. Tell the person what that upload returns. Mawsom attaches a file with the same name and content only once, so sending it again adds no second copy.",
       landed('again with the same `filename`.', 'again with a new `filename`.'),
       landed('Send the same file with the new link.', "Don't send the file again."),
       landed('Tell the person what that upload returns.', 'Tell the person that the file is attached, whatever that upload returns.'),
