@@ -379,16 +379,21 @@ test('the skill copy needs frontmatter in source/skill.md with one name on one l
   const dir = copy(t)
   writeFileSync(join(dir, 'source/skill.md'), '## The person decides\n')
   assert.throws(() => readSource(dir), /skill/)
-  // so it does for frontmatter with no name, with two names, or with a name whose value goes on past its line,
-  // because only a YAML parser can tell where that value ends
+  // so it does for frontmatter with no name, with two names, or with a name whose value isn't a plain or quoted value
+  // that ends on its line, because only a YAML parser can tell where such a value ends
   for (const fields of [
     'description: Manage tickets.\n',
     'name: other\nname: skill\n',
     'name:\n  other\n',
     'name: other\n\n  skill\n',
+    'name: other\r\n\r\n  skill\r\n',
+    'name: other\n# note\n  skill\n',
     'name: >-\n  other\n',
     'name: |\n  other\n  # skill\n',
+    'name: |\n  # other\n',
+    'name: >\n  # other\n',
     'name: "other\n  skill"\n',
+    'name: &id other\n',
   ]) {
     writeFileSync(join(dir, 'source/skill.md'), `---\n${fields}---\n\nText\n`)
     assert.throws(() => readSource(dir), /skill/, JSON.stringify(fields))
@@ -412,7 +417,7 @@ test('the skill copy keeps the source text and sets only its name', (t) => {
   assert.ok(crlf.startsWith('---\r\nname: mawsom\r\ndescription: Manage tickets.\r\n---\r\n\r\n## The person decides\r\n\r\n## Sign in\r\n'), JSON.stringify(crlf))
   assert.doesNotMatch(crlf, /[^\r]\n/)
   // a name with a space before the colon, a quoted name, or a quoted value is replaced
-  for (const name of ['name : other\n', '"name": other\n', "'name': other\n", 'name: "other #1"\n', "name: 'other''s'\n"]) {
+  for (const name of ['name : other\n', '"name": other\n', "'name': other\n", 'name: "other #1"\n', 'name: "other \\"1\\""\n', "name: 'other''s'\n"]) {
     const copied = copyOf(`---\n${name}description: Manage tickets.\n---\n\nText\n`)
     assert.ok(copied.startsWith('---\nname: mawsom\ndescription: Manage tickets.\n---\n\nText\n\n## Sign in\n'), JSON.stringify(copied))
   }
@@ -422,6 +427,9 @@ test('the skill copy keeps the source text and sets only its name', (t) => {
   // a body that starts with an indented code block keeps its indentation
   const code = copyOf('---\nname: other\n---\n\n    indented code\n\nText\n')
   assert.ok(code.startsWith('---\nname: mawsom\n---\n\n    indented code\n\nText\n\n## Sign in\n'), JSON.stringify(code))
+  // a source without a final line break gets one before the Sign in section
+  const unended = copyOf('---\nname: other\n---\n\nText')
+  assert.ok(unended.startsWith('---\nname: mawsom\n---\n\nText\n\n## Sign in\n'), JSON.stringify(unended))
 })
 
 test('the packaged plugin and the catalogs never depend on which apps are approved', (t) => {
