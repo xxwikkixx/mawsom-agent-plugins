@@ -367,6 +367,42 @@ test('a local build is a separate plugin and leaves the repository alone', (t) =
   assert.deepEqual(snapshot(), before)
 })
 
+test('a local build writes only into a new or empty folder', (t) => {
+  // the builds below run in a scratch copy of the repository, never in the checkout itself
+  const repo = copy(t)
+  const local = (name, out) => build(['scripts/build.mjs', '--dev', '--server', 'http://localhost:8000/mcp', '--name', name, '--out', out], repo)
+  // a folder outside the repository whose plugins entry links into the repository is refused, and the
+  // repository's files stay as they were
+  const trap = temporary(t)
+  symlinkSync(join(repo, 'plugins'), join(trap, 'plugins'))
+  const before = tree(repo)
+  assert.equal(local('mawsom-local', trap).status, 1)
+  assert.deepEqual(tree(repo), before)
+  // so is a file
+  const file = join(temporary(t), 'file')
+  writeFileSync(file, 'kept\n')
+  assert.equal(local('mawsom-local', file).status, 1)
+  assert.equal(readFileSync(file, 'utf8'), 'kept\n')
+  // an empty folder takes the nine plugin and catalog files, and nothing else
+  const out = temporary(t)
+  assert.equal(local('mawsom-local', out).status, 0)
+  assert.deepEqual(files(out), [
+    '.agents/plugins/marketplace.json',
+    '.claude-plugin/marketplace.json',
+    '.github/plugin/marketplace.json',
+    'plugins/agent-plugins/mcp.json',
+    'plugins/agent-plugins/plugin.json',
+    'plugins/agent-plugins/skills/mawsom-local/SKILL.md',
+    'plugins/claude/.claude-plugin/plugin.json',
+    'plugins/claude/.mcp.json',
+    'plugins/claude/skills/mawsom-local/SKILL.md',
+  ])
+  // a second build into that folder, under another name, is refused and leaves the first build as it was
+  const first = tree(out)
+  assert.equal(local('mawsom-other', out).status, 1)
+  assert.deepEqual(tree(out), first)
+})
+
 test('the README gives each approved app its exact install, sign-in, update and uninstall steps', (t) => {
   // in a temporary copy whose apps are all approved, the install section holds, for each app in APPS order,
   // its install lines, sign-in, update and uninstall sentences, and the VS Code link for 'vscode'
