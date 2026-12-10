@@ -54,19 +54,20 @@ function blocks(text) {
   return found
 }
 
-function holding(text, token) {
-  const block = blocks(text).find(({start, end}) => text.slice(start, end).includes(token))
-  assert.ok(block, `no bullet or paragraph holds ${token}`)
+// The first bullet or paragraph that holds every token.
+function holding(text, ...tokens) {
+  const block = blocks(text).find(({start, end}) => tokens.every((token) => text.slice(start, end).includes(token)))
+  assert.ok(block, `no bullet or paragraph holds ${tokens.join(' and ')}`)
   return block
 }
 
-function paragraph(text, token) {
-  const {start, end} = holding(text, token)
+function paragraph(text, ...tokens) {
+  const {start, end} = holding(text, ...tokens)
   return text.slice(start, end)
 }
 
-function breakRule(text, token, wrong) {
-  const {start, end} = holding(text, token)
+function breakRule(text, at, wrong) {
+  const {start, end} = holding(text, ...[at].flat())
   return `${text.slice(0, start)}${wrong}${text.slice(end)}`
 }
 
@@ -104,11 +105,12 @@ function namesOnlyTheServer(text) {
   }
 }
 
-// Rules 1 to 10. Each check throws when the skill breaks its rule. Each wrong copy reverses one meaning of the bullet
-// that holds the token, and keeps every other phrase that the check looks for.
+// Each check throws when the skill breaks its rule. Each wrong copy replaces the bullet that holds the rule's tokens, or
+// the tokens that the copy names. It reverses one meaning and keeps every other phrase that the check looks for.
 const RULES = [
   {
-    token: 'one-line summary',
+    name: 'rule 1',
+    at: 'one-line summary',
     check(text) {
       const rule = paragraph(text, 'one-line summary')
       inOrder(rule, ['one-line summary', 'yes', 'go ahead'])
@@ -118,21 +120,24 @@ const RULES = [
     wrong: ["Show its one-line summary and mark it ready. Don't wait for their yes, because they said to go ahead before."],
   },
   {
-    token: '`out_of_date`',
+    name: 'rule 2',
+    at: '`out_of_date`',
     check(text) {
       assert.match(paragraph(text, '`out_of_date`'), /say so before/i)
     },
     wrong: ["If the plan's `out_of_date` is true, suggest marking it ready before you say so."],
   },
   {
-    token: '`busy`',
+    name: 'rule 3',
+    at: '`busy`',
     check(text) {
       inOrder(paragraph(text, '`busy`'), ['same arguments', 'same `idempotency_key`', 'at most twice'])
     },
     wrong: ['On `busy`, retry with the same arguments and a new `idempotency_key`, at most twice.'],
   },
   {
-    token: '`stale_pass`',
+    name: 'rule 4',
+    at: '`stale_pass`',
     check(text) {
       const rule = after(paragraph(text, '`stale_pass`'), '`stale_pass`')
       inOrder(rule, ['status again', 'ask the person'])
@@ -141,7 +146,8 @@ const RULES = [
     wrong: ['On `stale_pass`, read the status again, ask the person, and retry with the same `pass_token`.'],
   },
   {
-    token: 'response is lost',
+    name: 'rule 5',
+    at: 'response is lost',
     check(text) {
       inOrder(after(paragraph(text, 'response is lost'), 'response is lost'), ['once more', 'same `idempotency_key`', 'same `pass_token`'])
       const changed = after(paragraph(text, 'response is lost'), '`pass_token` has changed')
@@ -155,7 +161,8 @@ const RULES = [
     ],
   },
   {
-    token: '`refresh_ticket_questions`',
+    name: 'rule 6',
+    at: '`refresh_ticket_questions`',
     check(text) {
       const rule = paragraph(text, '`refresh_ticket_questions`')
       inOrder(rule, ['`stale`', '`refresh_ticket_questions`', '`get_ticket_status` again'])
@@ -164,7 +171,8 @@ const RULES = [
     wrong: ['Ask the person about a question whose `stale` is true, then call `refresh_ticket_questions` and read `get_ticket_status` again.'],
   },
   {
-    token: '`stale_question`',
+    name: 'rule 7',
+    at: '`stale_question`',
     check(text) {
       const rule = paragraph(text, '`stale_question`')
       inOrder(rule, ['`stale_question`', 'ask the person', 'earlier answer'])
@@ -173,14 +181,16 @@ const RULES = [
     wrong: ['On `stale_question`, ask the person about the changed question, then send their earlier answer.'],
   },
   {
-    token: '`upload_link_used`',
+    name: 'rule 8',
+    at: '`upload_link_used`',
     check(text) {
       assert.match(paragraph(text, '`upload_link_used`'), /`list_ticket_files` first, and get a new link only if the file isn't there/i)
     },
     wrong: ['On `upload_link_used`, call `list_ticket_files` first, and get a new link only if the file is there.'],
   },
   {
-    token: '`upload_in_progress`',
+    name: 'rule 9',
+    at: '`upload_in_progress`',
     check(text) {
       const rule = paragraph(text, '`upload_in_progress`')
       inOrder(rule, ['still running', '`list_ticket_files`', 'same command again'])
@@ -190,7 +200,8 @@ const RULES = [
     wrong: ["On `upload_in_progress`, the first upload is still running, so get a new link while it runs, then call `list_ticket_files`, and run the same command again if the file isn't there."],
   },
   {
-    token: 'asks for a repository',
+    name: 'rule 10',
+    at: 'asks for a repository',
     check(text) {
       inOrder(paragraph(text, 'asks for a repository'), ['`list_projects`', '`set_ticket_repository` only after they choose', 'agrees'])
     },
@@ -247,12 +258,13 @@ test('the skill covers every tool, state and error code the server tells agents 
   for (const code of contract.guided_error_codes) assert.ok(spans.has(code), code)
 })
 
-test('the skill follows rules 1 to 10, and each wrong-advice copy breaks its rule', () => {
-  // each check passes on the skill, and throws on breakRule(skill, <its token>, <each of its wrong copies>)
-  for (const [index, rule] of RULES.entries()) {
-    assert.doesNotThrow(() => rule.check(skill), `rule ${index + 1}`)
-    for (const wrong of rule.wrong) {
-      assert.throws(() => rule.check(breakRule(skill, rule.token, wrong)), assert.AssertionError, `rule ${index + 1}: ${wrong}`)
+test('the skill follows its rules, and each wrong-advice copy breaks its rule', () => {
+  // each check passes on the skill, and throws on breakRule(skill, <its tokens>, <each of its wrong copies>)
+  for (const rule of RULES) {
+    assert.doesNotThrow(() => rule.check(skill), rule.name)
+    for (const copy of rule.wrong) {
+      const {at, text} = typeof copy === 'string' ? {at: rule.at, text: copy} : copy
+      assert.throws(() => rule.check(breakRule(skill, at, text)), assert.AssertionError, `${rule.name}: ${text}`)
     }
   }
   // paragraph(skill, '`upload_link_expired`') includes '`create_upload_link` again'
