@@ -565,10 +565,11 @@ test('a tested record needs the app version, the plugin version and the date', (
   // a complete record works
   withTested({app: '1.149.0', plugin: '1.0.0', date: '2026-12-20'})
   assert.deepEqual(readSource(dir).tested, {vscode: {app: '1.149.0', plugin: '1.0.0', date: '2026-12-20'}})
-  // a source without tested, or with tested null, makes readSource throw an error that names tested, not a TypeError
+  // a source without tested, or with tested null or an array, makes readSource throw an error that names tested, not
+  // a TypeError
   const untested = {...source}
   delete untested.tested
-  for (const fields of [untested, {...untested, tested: null}]) {
+  for (const fields of [untested, {...untested, tested: null}, {...untested, tested: []}]) {
     writeFileSync(join(dir, 'source/mawsom.json'), JSON.stringify(fields))
     assert.throws(() => readSource(dir), (error) => !(error instanceof TypeError) && /\btested\b/.test(error.message), JSON.stringify(fields.tested))
   }
