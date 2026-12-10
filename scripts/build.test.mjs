@@ -8,6 +8,7 @@ import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import Ajv2020 from 'ajv/dist/2020.js'
 import {APPS, readSource, render} from './build.mjs'
+import {withoutGitVariables} from './git-env.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const CATALOGS = ['.github/plugin/marketplace.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']
@@ -49,7 +50,7 @@ const ALL = STEPS.map(({id}) => id)
 
 const build = (args, cwd = root) => spawnSync(process.execPath, args, {cwd, encoding: 'utf8'})
 const git = (args, cwd = root) => {
-  const run = spawnSync('git', args, {cwd, encoding: 'utf8'})
+  const run = spawnSync('git', args, {cwd, env: withoutGitVariables(process.env), encoding: 'utf8'})
   assert.equal(run.status, 0, run.stderr)
   return run.stdout
 }

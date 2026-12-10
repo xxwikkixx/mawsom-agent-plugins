@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {APPS, readSource} from './build.mjs'
+import {withoutGitVariables} from './git-env.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const contract = JSON.parse(readFileSync(join(root, 'contract/mawsom-server.json'), 'utf8'))
@@ -138,13 +139,9 @@ const REMOTES = [
   [null, ''],
 ]
 
-// The caller's environment without its GIT_ variables, which can point git at another repository or change what it
-// prints, and without the global and system git config.
-const gitEnv = (env) => ({
-  ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('GIT_'))),
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-})
+// The caller's environment without its GIT_ variables, and without the global and system git config, whose insteadOf
+// rules can rewrite a remote.
+const gitEnv = (env) => ({...withoutGitVariables(env), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'})
 
 // Runs the shell command in a new Git repository once for each origin remote in REMOTES, and returns what it prints.
 function remoteOutputs(command, callerEnv = process.env) {
