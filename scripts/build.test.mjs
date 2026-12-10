@@ -122,10 +122,11 @@ function assertInOrder(text, parts) {
 }
 
 function signIn(dir, copy) {
-  const source = read(dir, 'source/skill.md').trimEnd()
+  const source = read(dir, 'source/skill.md')
   assert.ok(copy.startsWith(source), 'the copy starts with source/skill.md')
-  assert.ok(copy.slice(source.length).startsWith('\n\n## Sign in\n'), 'a ## Sign in section follows source/skill.md')
-  return copy.slice(source.length + '\n\n## Sign in\n'.length)
+  const section = /^(\r?\n)## Sign in\1([\s\S]*)$/.exec(copy.slice(source.length))
+  assert.ok(section, 'a ## Sign in section follows source/skill.md, in its line endings')
+  return section[2]
 }
 
 test('the committed plugin files are exactly what the generator writes', (t) => {
@@ -276,7 +277,7 @@ test('the plugins carry only a manifest, an address and the skill', () => {
 test('a skill source with a final blank line or CRLF line endings passes the skill checks', (t) => {
   // in temporary copies whose source/skill.md gains a final blank line, or CRLF line endings, the build succeeds,
   // and each copy is that source followed by a ## Sign in section
-  for (const edit of [(skill) => `${skill}\n`, (skill) => skill.replaceAll('\n', '\r\n')]) {
+  for (const edit of [(skill) => skill.replace(/(\r?\n)$/, '$1$1'), (skill) => skill.replace(/\r?\n/g, '\r\n')]) {
     const dir = copy(t)
     writeFileSync(join(dir, 'source/skill.md'), edit(read(dir, 'source/skill.md')))
     const run = build(['scripts/build.mjs'], dir)
@@ -479,8 +480,8 @@ test('a local build is a separate plugin and leaves the repository alone', (t) =
   assert.equal(json(out, 'plugins/agent-plugins/plugin.json').homepage, 'http://localhost:8000/account/agents')
   // <tmp>/.agents/plugins/marketplace.json name === 'mawsom-local'
   assert.equal(json(out, '.agents/plugins/marketplace.json').name, 'mawsom-local')
-  // <tmp>/plugins/claude/skills/mawsom-local/SKILL.md starts with '---\nname: mawsom-local\n'
-  assert.ok(read(out, 'plugins/claude/skills/mawsom-local/SKILL.md').startsWith('---\nname: mawsom-local\n'))
+  // <tmp>/plugins/claude/skills/mawsom-local/SKILL.md starts with '---\nname: mawsom-local\n', in the source's line endings
+  assert.match(read(out, 'plugins/claude/skills/mawsom-local/SKILL.md'), /^---(\r?\n)name: mawsom-local\1/)
   // the local build has no README.md
   assert.equal(existsSync(join(out, 'README.md')), false)
   // the hashes and the status deepEqual their values from before, so the test passes with uncommitted work
