@@ -380,19 +380,40 @@ test('an owner/repo source fails when main moves during the run', LINUX, (t) => 
   assert.ok(result.stderr.includes(`moved to ${repo.first}`), result.stderr)
 })
 
-test('--require-all refuses a missing or unpinned CLI before any install, and a plain run skips a missing one', LINUX, (t) => {
-  const {calls, run} = stubs(t, {copilot: PINNED.copilot, claude: '2.1.338'})
-  const refused = run(['--require-all'])
-  assert.equal(refused.status, 1)
-  assert.match(refused.stderr, /Claude Code 2\.1\.337, and claude is 2\.1\.338/)
-  assert.match(refused.stderr, /Codex 0\.174\.0, and codex isn't on PATH/)
-  assert.deepEqual(calls().map((call) => call.args), [['--version'], ['--version']])
+const PROBES = [
+  ['a missing CLI', {copilot: PINNED.copilot, claude: PINNED.claude}, {}, /--require-all needs Codex 0\.174\.0, and codex isn't on PATH/],
+  ['another version', {...PINNED, claude: '2.1.338'}, {}, /--require-all needs Claude Code 2\.1\.337, and claude is 2\.1\.338/],
+  ['the pinned version with a suffix', {...PINNED, codex: '0.174.0+local-build'}, {}, /--require-all needs Codex 0\.174\.0, and codex is 0\.174\.0\+local-build/],
+  ['a version probe that fails while it prints the pin', PINNED, {copilot: {versionExit: 3}}, /--require-all needs Copilot CLI 1\.0\.121, and `copilot --version` exited 3/],
+]
+
+for (const [name, versions, faults, reason] of PROBES) {
+  test(`--require-all refuses ${name}, before any install`, LINUX, (t) => {
+    const {calls, run} = stubs(t, versions, faults)
+    const result = run(['--require-all'])
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, reason)
+    assert.deepEqual(calls().filter((call) => call.args[0] !== '--version'), [], 'no install ran')
+  })
+}
+
+test('a plain run reports a missing CLI as not run', LINUX, (t) => {
+  const {run} = stubs(t, {copilot: PINNED.copilot, claude: '2.1.338'})
   const plain = run([])
   assert.equal(plain.status, 0, plain.stdout + plain.stderr)
   assert.match(plain.stdout, /^Copilot CLI 1\.0\.121: pass\. MCP server: mawsom\.$/m)
   assert.match(plain.stdout, /^Claude Code 2\.1\.338: pass\. MCP server: mawsom\.$/m)
   assert.match(plain.stdout, /^Codex: not run: codex not found$/m)
 })
+
+for (const cli of ['copilot', 'codex']) {
+  test(`${cli} fails when the first paste's marketplace add fails, though the end state is healthy`, LINUX, (t) => {
+    const {run} = stubs(t, {[cli]: PINNED[cli]}, {[cli]: {failFirstAdd: true}})
+    const result = run([])
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.match(result.stdout, /: fail: `\w+ plugin marketplace add \S+` exited 1: Failed to add marketplace: the network dropped/)
+  })
+}
 
 const LISTS = {
   copilot: ['plugin marketplace list --json', 'plugin list --json', 'mcp list --json', 'skill list --json'],
