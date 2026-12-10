@@ -371,6 +371,19 @@ const RULES = [
       "Send each answer with `send_ticket_message`, and pass the question's `id` as `question_id` and its `version` as `question_version`. Every answer needs both. Leave both out only for a message that answers no question, or for an answer whose `version` you don't have. If `send_ticket_message` fails with `stale_question`, read the status again and ask the person about the changed question. Don't send their earlier answer to it.",
     ],
   },
+  {
+    name: 'a stopped ticket gives the reason that Mawsom reports',
+    at: 'is `stopped`',
+    check(text) {
+      const rule = paragraph(text, 'is `stopped`')
+      inOrder(rule, ['`planning_failure`', '`out_of_date`', '`update_failed`', '`brief_unavailable_reason`'])
+      assert.match(rule, /If it reports none of these, say that Mawsom gave no reason\./)
+    },
+    wrong: [
+      'When a ticket is `stopped`, read `get_ticket_status` and tell the person why. The reason is its `planning_failure`, or a plan whose `out_of_date` is true.',
+      'When a ticket is `stopped`, read `get_ticket_status` and tell the person the reason that it reports. The reason is its `planning_failure`, a plan whose `out_of_date` is true, or `update_failed` in `brief_unavailable_reason`, after a failed update. If it reports none of these, say that the plan went out of date.',
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
