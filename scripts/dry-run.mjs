@@ -21,42 +21,49 @@ const APPS = [
 ]
 
 function copilot(app, source, want) {
+  const id = `${want.name}@${want.marketplace}`
   const {lines, reasons, notes} = install(app, [
     {args: ['plugin', 'marketplace', 'add', source.arg], add: true},
-    {args: ['plugin', 'install', `${want.name}@${want.marketplace}`]},
+    {args: ['plugin', 'install', id]},
   ])
-  const marketplaces = listed(app, ['plugin', 'marketplace', 'list', '--json'], reasons)
-  const plugins = listed(app, ['plugin', 'list', '--json'], reasons)
-  const mcp = listed(app, ['mcp', 'list', '--json'], reasons)
-  const skills = listed(app, ['skill', 'list', '--json'], reasons)
+  const marketplaces = listed(app, ['plugin', 'marketplace', 'list', '--json'], Array.isArray, reasons)
+  const plugins = listed(app, ['plugin', 'list', '--json'], Array.isArray, reasons)
+  const mcp = listed(app, ['mcp', 'list', '--json'], (value) => isObject(value) && isObject(value.mcpServers), reasons)
+  const skills = listed(app, ['skill', 'list', '--json'], Array.isArray, reasons)
   const from = source.kind === 'github' ? `GitHub: ${source.repo}` : `Local: ${source.dir}`
-  const same = marketplaces && marketplace(marketplaces.filter((entry) => entry.name === want.marketplace), want, (entry) => entry.source, [from], reasons)
+  const same = marketplaces !== undefined && marketplace(marketplaces.filter((entry) => entry.name === want.marketplace), want, (entry) => entry.source, from, reasons)
   allowAdds(lines, same, reasons, notes)
-  if (plugins) {
-    const [plugin, count] = one(plugins.filter((entry) => entry.name === want.name))
-    if (count !== 1) reasons.push(`the plugin list has ${count} ${want.name}`)
-    else if (plugin.marketplace !== want.marketplace) reasons.push(`plugin ${want.name} is from ${plugin.marketplace || 'no marketplace'}, not ${want.marketplace}`)
-    else reasons.push(...installed(plugin, want))
-  }
+  const plugin = only(plugins?.filter((entry) => entry.name === want.name && entry.marketplace === want.marketplace), (count) => `the plugin list has ${count} ${id}`, reasons)
+  if (plugin !== undefined) reasons.push(...installed(plugin, want))
+  if (plugin !== undefined && skills !== undefined) reasons.push(...pluginSkill(skills, plugin, want))
   const servers = Object.entries(mcp?.mcpServers ?? {}).filter(([, server]) => server.sourcePlugin === want.name)
-  if (mcp) reasons.push(...address(Object.fromEntries(servers)[want.name]?.url, want))
-  if (skills && !skills.some((skill) => skill.name === want.name && skill.source === 'plugin')) reasons.push(`the skill list has no ${want.name} from a plugin`)
+  if (mcp !== undefined) reasons.push(...address(Object.fromEntries(servers)[want.name]?.url, want))
   return {reasons, notes, servers: servers.map(([name]) => name)}
 }
 
+// The skill is the plugin's when Copilot CLI loads its SKILL.md from the plugin's own folder.
+function pluginSkill(skills, plugin, want) {
+  const named = skills.filter((skill) => skill.name === want.name)
+  const file = (root) => join(root, 'skills', want.name, 'SKILL.md')
+  const real = (path) => (typeof path === 'string' && existsSync(path) ? realpathSync(path) : undefined)
+  if (real(plugin.rootPath) !== undefined && named.some((skill) => skill.source === 'plugin' && real(skill.path) === file(real(plugin.rootPath)))) return []
+  const seen = named.map((skill) => skill.path ?? JSON.stringify(skill))
+  return [`the skill list has no ${want.name} from ${want.name}@${want.marketplace}, whose folder is ${plugin.rootPath}${seen.length > 0 ? `; it lists ${want.name} from ${seen.join(', ')}` : ''}`]
+}
+
 function claude(app, source, want) {
+  const id = `${want.name}@${want.marketplace}`
   const validated = [source.dir, join(source.dir, 'plugins/claude')].flatMap((dir) => failed(app.run(['plugin', 'validate', dir, '--strict'])))
   const {lines, reasons, notes} = install(app, [{args: ['plugin', 'install', want.name, '--marketplace', source.arg]}])
   reasons.unshift(...validated)
-  const marketplaces = listed(app, ['plugin', 'marketplace', 'list', '--json'], reasons)
-  const plugins = listed(app, ['plugin', 'list', '--json'], reasons)
+  const marketplaces = listed(app, ['plugin', 'marketplace', 'list', '--json'], Array.isArray, reasons)
+  const plugins = listed(app, ['plugin', 'list', '--json'], Array.isArray, reasons)
   const details = app.run(['plugin', 'details', want.name])
   const from = source.kind === 'github' ? source.repo : source.dir
-  const same = marketplaces && marketplace(marketplaces.filter((entry) => entry.name === want.marketplace), want, (entry) => entry.repo ?? entry.path, [from], reasons)
+  const same = marketplaces !== undefined && marketplace(marketplaces.filter((entry) => entry.name === want.marketplace), want, (entry) => entry.repo ?? entry.path, from, reasons)
   allowAdds(lines, same, reasons, notes)
-  const [plugin, count] = one(plugins?.filter((entry) => entry.id === `${want.name}@${want.marketplace}`) ?? [])
-  if (plugins && count !== 1) reasons.push(`the plugin list has ${count} ${want.name}@${want.marketplace}`)
-  if (plugin) reasons.push(...installed(plugin, want), ...address(plugin.mcpServers?.[want.name]?.url, want))
+  const plugin = only(plugins?.filter((entry) => entry.id === id), (count) => `the plugin list has ${count} ${id}`, reasons)
+  if (plugin !== undefined) reasons.push(...installed(plugin, want), ...address(plugin.mcpServers?.[want.name]?.url, want))
   reasons.push(...failed(details))
   if (details.status === 0) {
     if (!inventory(details.stdout, 'Skills').includes(want.name)) reasons.push(`details lists no skill ${want.name}`)
@@ -66,23 +73,25 @@ function claude(app, source, want) {
 }
 
 function codex(app, source, want) {
+  const id = `${want.name}@${want.marketplace}`
   const {lines, reasons, notes} = install(app, [
     {args: ['plugin', 'marketplace', 'add', source.arg], add: true},
-    {args: ['plugin', 'add', `${want.name}@${want.marketplace}`, '--json']},
+    {args: ['plugin', 'add', id, '--json']},
   ])
-  const marketplaces = listed(app, ['plugin', 'marketplace', 'list', '--json'], reasons)
-  const plugins = listed(app, ['plugin', 'list', '--json'], reasons)
-  const mcp = listed(app, ['mcp', 'list', '--json'], reasons)
-  const from = source.kind === 'github' ? [`https://github.com/${source.repo}.git`, `https://github.com/${source.repo}`] : [source.dir]
-  const same = marketplaces && marketplace((marketplaces.marketplaces ?? []).filter((entry) => entry.name === want.marketplace), want, (entry) => entry.marketplaceSource?.source, from, reasons)
+  const marketplaces = listed(app, ['plugin', 'marketplace', 'list', '--json'], (value) => isObject(value) && Array.isArray(value.marketplaces), reasons)
+  const plugins = listed(app, ['plugin', 'list', '--json'], (value) => isObject(value) && Array.isArray(value.installed), reasons)
+  const mcp = listed(app, ['mcp', 'list', '--json'], Array.isArray, reasons)
+  // Codex 0.174 records owner/repo as the address it clones (core-plugins/src/marketplace_add/source.rs).
+  const from = source.kind === 'github' ? `https://github.com/${source.repo}.git` : source.dir
+  const same = marketplaces !== undefined && marketplace(marketplaces.marketplaces.filter((entry) => entry.name === want.marketplace), want, (entry) => entry.marketplaceSource?.source, from, reasons)
   allowAdds(lines, same, reasons, notes)
-  if (plugins) {
-    const [plugin, count] = one((plugins.installed ?? []).filter((entry) => entry.pluginId === `${want.name}@${want.marketplace}`))
-    if (count !== 1) reasons.push(`installed has ${count} ${want.name}@${want.marketplace}`)
-    else if (plugin.enabled !== true) reasons.push(`${want.name}@${want.marketplace} isn't enabled`)
+  const plugin = only(plugins?.installed.filter((entry) => entry.pluginId === id), (count) => `installed has ${count} ${id}`, reasons)
+  if (plugin !== undefined) {
+    if (plugin.enabled !== true) reasons.push(`${id} isn't enabled`)
+    if (plugin.marketplaceSource?.source !== from) reasons.push(`${id} is installed from ${plugin.marketplaceSource?.source ?? 'no source'}, not ${from}`)
+    reasons.push(...skillCopy(lines, plugin, app.vendor, want))
   }
-  if (mcp) reasons.push(...address(mcp.find((server) => server.name === want.name)?.transport?.url, want))
-  reasons.push(...skillCopy(lines, app.vendor, want))
+  if (mcp !== undefined) reasons.push(...address(mcp.find((server) => server.name === want.name)?.transport?.url, want))
   return {reasons, notes, servers: (mcp ?? []).map((server) => server.name)}
 }
 
@@ -100,11 +109,19 @@ function allowAdds(lines, same, reasons, notes) {
 }
 
 function marketplace(entries, want, origin, from, reasons) {
-  const [entry, count] = one(entries)
-  if (count !== 1) reasons.push(`the marketplace list has ${count} ${want.marketplace}`)
-  else if (!from.includes(origin(entry))) reasons.push(`marketplace ${want.marketplace} is from ${origin(entry)}, not ${from[0]}`)
-  else return true
+  const entry = only(entries, (count) => `the marketplace list has ${count} ${want.marketplace}`, reasons)
+  if (entry === undefined) return false
+  if (origin(entry) === from) return true
+  reasons.push(`marketplace ${want.marketplace} is from ${origin(entry)}, not ${from}`)
   return false
+}
+
+// The one entry in entries, or undefined after a reason when there are none or several. No entries means no list.
+function only(entries, reason, reasons) {
+  if (entries === undefined) return undefined
+  if (entries.length === 1) return entries[0]
+  reasons.push(reason(entries.length))
+  return undefined
 }
 
 function installed(plugin, want) {
@@ -119,12 +136,16 @@ function address(url, want) {
   return url === want.serverUrl ? [] : [`MCP server ${want.name} has the address ${url}, not ${want.serverUrl}`]
 }
 
-function skillCopy(lines, vendor, want) {
-  const added = lines.filter((line) => line.args[1] === 'add' && failed(line).length === 0).map((line) => json(line.stdout)).at(-1)
-  const path = added?.installedPath
-  if (typeof path !== 'string' || !inside(vendor, path)) return ['codex plugin add names no installed copy under CODEX_HOME']
-  const file = join(path, 'skills', want.name, 'SKILL.md')
+// Codex 0.174 has no command that lists a plugin's skills, so the check reads the SKILL.md that Codex loads: the one in
+// the copy that the last `codex plugin add` installed for the selected row.
+function skillCopy(lines, plugin, vendor, want) {
+  const added = json(lines.filter((line) => line.args[1] === 'add' && failed(line).length === 0).at(-1)?.stdout ?? '')
+  const name = isObject(added) ? `${added.pluginId} ${added.version}` : 'nothing'
+  if (name !== `${plugin.pluginId} ${plugin.version}`) return [`codex plugin add printed ${name}, not the installed ${plugin.pluginId} ${plugin.version}`]
+  if (!inside(vendor, added.installedPath)) return ['codex plugin add names no installed copy under CODEX_HOME']
+  const file = join(added.installedPath, 'skills', want.name, 'SKILL.md')
   if (!existsSync(file)) return [`the installed copy has no skills/${want.name}/SKILL.md`]
+  if (!inside(added.installedPath, file)) return [`the installed skills/${want.name}/SKILL.md resolves outside the installed copy`]
   return readFileSync(file).equals(Buffer.from(want.skill)) ? [] : [`the installed skills/${want.name}/SKILL.md differs from the generated one`]
 }
 
@@ -133,7 +154,8 @@ function inventory(text, label) {
   return line.replace(/\(.*\)\s*$/, '').split(/[\s,]+/).filter(Boolean)
 }
 
-function listed(app, args, reasons) {
+// The JSON that a list command prints, when it has the shape the check reads, or undefined after a reason.
+function listed(app, args, shape, reasons) {
   const run = app.run(args)
   const reason = failed(run)
   if (reason.length > 0) {
@@ -141,9 +163,12 @@ function listed(app, args, reasons) {
     return undefined
   }
   const value = json(run.stdout)
-  if (value === undefined) reasons.push(`\`${run.line}\` printed no JSON`)
-  return value
+  if (value !== undefined && shape(value)) return value
+  reasons.push(`\`${run.line}\` printed ${value === undefined ? 'no JSON' : 'JSON of another shape'}`)
+  return undefined
 }
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 function failed(run) {
   if (run.error?.code === 'ETIMEDOUT') return [`\`${run.line}\` ran for more than ${TIMEOUT / 60_000} minutes`]
@@ -151,8 +176,6 @@ function failed(run) {
   if (run.status !== 0) return [`\`${run.line}\` exited ${run.status ?? run.signal}: ${lastLine(run.stderr) ?? lastLine(run.stdout) ?? 'no message'}`]
   return []
 }
-
-const one = (entries) => [entries[0], entries.length]
 
 const lastLine = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean).at(-1)
 
