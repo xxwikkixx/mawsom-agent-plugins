@@ -108,10 +108,10 @@ function namesOnlyTheServer(text) {
   }
 }
 
-// What the skill's repository command must print for each origin remote. It prints owner/repo only when the whole URL
-// is https://[user@]github.com/OWNER/REPO[.git], git@github.com:OWNER/REPO[.git] or
-// ssh://git@github.com/OWNER/REPO[.git], and nothing for any other URL. Several URLs hold a token. null is a folder with
-// no origin remote.
+// What the skill's repository command must print for each origin remote. It prints owner/repo only when the remote is
+// one line, and that line is https://[user@]github.com/OWNER/REPO[.git], git@github.com:OWNER/REPO[.git] or
+// ssh://git@github.com/OWNER/REPO[.git]. It prints nothing for any other remote. Several remotes hold a token. null is a
+// folder with no origin remote.
 const REMOTES = [
   ['https://github.com/owner/repo.git', 'owner/repo'],
   ['https://github.com/owner/repo', 'owner/repo'],
@@ -136,6 +136,10 @@ const REMOTES = [
   ['/srv/git/ghp_SECRET/repo', ''],
   // [A-Za-z] matches é in en_US.UTF-8, so the command sets LC_ALL=C
   ['https://github.com/own\u00e9r/repo', ''],
+  // sed reads one line at a time, so one line of a longer remote can match on its own
+  ['https://github.com/owner/repo\nghp_SECRET', ''],
+  ['ghp_SECRET\nhttps://github.com/owner/repo', ''],
+  ['https://github.com/owner/repo\n', ''],
   [null, ''],
 ]
 
@@ -168,7 +172,7 @@ const suggest = (command, own = 'Never run `git remote get-url origin` on its ow
   '  ```',
   `  ${own}, and never show or repeat the remote URL, because the URL can hold a token. Suggest the repository whose \`full_name\` is that \`owner/repo\`. If the command prints nothing, or no \`full_name\` matches, ask without a suggestion.`,
 ].join('\n')
-const REMOTE_COMMAND = String.raw`git remote get-url origin 2>/dev/null | LC_ALL=C sed -n -e 's#[.]git$##' -e 's#^https://\([A-Za-z0-9._~%:-]*@\)\{0,1\}github[.]com/\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\2#p' -e 's#^git@github[.]com:\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\1#p' -e 's#^ssh://git@github[.]com/\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\1#p'`
+const REMOTE_COMMAND = String.raw`git remote get-url origin 2>/dev/null | LC_ALL=C sed -n -e '$!q' -e 's#[.]git$##' -e 's#^https://\([A-Za-z0-9._~%:-]*@\)\{0,1\}github[.]com/\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\2#p' -e 's#^git@github[.]com:\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\1#p' -e 's#^ssh://git@github[.]com/\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\1#p'`
 // Commands that print owner/repo for some other URL, or print more than owner/repo.
 const WRONG_COMMANDS = [
   // the last two path parts of any URL
@@ -179,6 +183,12 @@ const WRONG_COMMANDS = [
   REMOTE_COMMAND.replaceAll('github[.]com', '[A-Za-z0-9.-]\\{1,\\}'),
   // the user part, which can hold a token, before owner/repo
   REMOTE_COMMAND.replace(String.raw`#\2#p`, String.raw`#\1\2#p`),
+  // each line on its own, so a line of a longer remote prints owner/repo
+  REMOTE_COMMAND.replace(String.raw` -e '$!q'`, ''),
+  // the first line only
+  REMOTE_COMMAND.replace(`'$!q'`, `'1!q'`),
+  // the last line only
+  REMOTE_COMMAND.replace(`'$!q'`, `'$!d'`),
 ]
 
 // The two calls that take a pass_token, and how the skill's bullet for each begins. Rules 4 and 5 hold for both.
