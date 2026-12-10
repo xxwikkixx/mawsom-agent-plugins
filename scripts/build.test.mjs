@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {appendFileSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename, join} from 'node:path'
 import {test} from 'node:test'
@@ -584,20 +584,24 @@ test('the description and the tested line name only approved apps', (t) => {
 })
 
 test('the test walks see a linked folder as the link that Git records', (t) => {
-  // in a scratch Git repository whose plugins/claude links to a folder that holds the same three files, git status
-  // shows the link as new and the tracked files behind it as deleted
-  const dir = copy(t)
+  // in a Git repository made in a temporary folder, whose plugins/claude links to a folder of regular files, git
+  // status shows the link as new and the tracked file behind it as deleted
+  const dir = temporary(t)
+  for (const folder of ['plugins/agent-plugins', 'plugins/claude']) {
+    mkdirSync(join(dir, folder), {recursive: true})
+    writeFileSync(join(dir, folder, 'plugin.json'), '{}\n')
+  }
   git(['init', '-q'], dir)
   git(['add', '-A'], dir)
   const claude = join(temporary(t), 'claude')
   renameSync(join(dir, 'plugins/claude'), claude)
   symlinkSync(claude, join(dir, 'plugins/claude'))
   const status = git(['status', '--porcelain=v1', '--untracked-files=all'], dir)
-  assert.match(status, /^.D plugins\/claude\/\.mcp\.json$/m)
+  assert.match(status, /^.D plugins\/claude\/plugin\.json$/m)
   assert.match(status, /^\?\? plugins\/claude$/m)
   // so the inventory refuses plugins/claude, and the working tree holds the link but none of the files behind it
   assert.throws(() => files(dir, 'plugins/claude'), assert.AssertionError)
-  assert.deepEqual(workingTree(dir).filter((path) => path.startsWith('plugins/')), ['plugins/claude'])
+  assert.deepEqual(workingTree(dir).filter((path) => path.startsWith('plugins/claude')), ['plugins/claude'])
   // the same holds when plugins/ itself is the link, for plugins/ and for each folder reached through it
   rmSync(join(dir, 'plugins/claude'))
   renameSync(claude, join(dir, 'plugins/claude'))
