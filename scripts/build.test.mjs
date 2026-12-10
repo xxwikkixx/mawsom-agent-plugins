@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {appendFileSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {appendFileSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename, join} from 'node:path'
 import {test} from 'node:test'
@@ -46,8 +46,8 @@ const STEPS = [
 const ALL = STEPS.map(({id}) => id)
 
 const build = (args, cwd = root) => spawnSync(process.execPath, args, {cwd, encoding: 'utf8'})
-const git = (args) => {
-  const run = spawnSync('git', args, {cwd: root, encoding: 'utf8'})
+const git = (args, cwd = root) => {
+  const run = spawnSync('git', args, {cwd, encoding: 'utf8'})
   assert.equal(run.status, 0, run.stderr)
   return run.stdout
 }
@@ -63,8 +63,8 @@ function entries(dir, folder = '') {
   })
 }
 
-function files(dir) {
-  return entries(dir)
+function files(dir, folder = '') {
+  return entries(join(dir, folder))
     .map(({path, entry}) => {
       assert.ok(entry.isFile(), `${path} is not a regular file`)
       return path
@@ -79,10 +79,10 @@ function content(dir, path) {
 
 const tree = (dir) => Object.fromEntries(entries(dir).map(({path}) => [path, content(dir, path)]))
 
-function workingTree() {
-  return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+function workingTree(dir = root) {
+  return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], dir)
     .split('\0')
-    .filter((path) => path !== '' && lstatSync(join(root, path), {throwIfNoEntry: false}) !== undefined)
+    .filter((path) => path !== '' && lstatSync(join(dir, path), {throwIfNoEntry: false}) !== undefined)
 }
 
 function temporary(t) {
@@ -264,9 +264,9 @@ test('the APPS templates, filled with the release names, give the Global Constra
 
 test('the plugins carry only a manifest, an address and the skill', () => {
   // files under plugins/agent-plugins: ['mcp.json', 'plugin.json', 'skills/mawsom/SKILL.md']
-  assert.deepEqual(files(join(root, 'plugins/agent-plugins')), ['mcp.json', 'plugin.json', 'skills/mawsom/SKILL.md'])
+  assert.deepEqual(files(root, 'plugins/agent-plugins'), ['mcp.json', 'plugin.json', 'skills/mawsom/SKILL.md'])
   // files under plugins/claude: ['.claude-plugin/plugin.json', '.mcp.json', 'skills/mawsom/SKILL.md']
-  assert.deepEqual(files(join(root, 'plugins/claude')), ['.claude-plugin/plugin.json', '.mcp.json', 'skills/mawsom/SKILL.md'])
+  assert.deepEqual(files(root, 'plugins/claude'), ['.claude-plugin/plugin.json', '.mcp.json', 'skills/mawsom/SKILL.md'])
   // the two SKILL.md files are byte-identical
   const skill = (folder) => readFileSync(join(root, folder, 'skills/mawsom/SKILL.md'))
   assert.ok(skill('plugins/agent-plugins').equals(skill('plugins/claude')))
@@ -452,7 +452,7 @@ test('the skill copy keeps the source text and sets only its name', (t) => {
 test('the packaged plugin and the catalogs never depend on which apps are approved', (t) => {
   // in temporary copies with no app, one app and all four apps approved, every file under plugins/ and every
   // catalog is byte-identical to the real repository's, and --check exits 0
-  const packaged = (dir) => [...files(join(dir, 'plugins')).map((path) => `plugins/${path}`), ...CATALOGS]
+  const packaged = (dir) => [...files(dir, 'plugins').map((path) => `plugins/${path}`), ...CATALOGS]
   const expected = packaged(root)
   for (const approved of [[], ['vscode'], ALL]) {
     const dir = withSource(t, {apps: states(approved)})
@@ -581,4 +581,29 @@ test('the description and the tested line name only approved apps', (t) => {
   assert.equal(here.status, 0, here.stderr)
   assert.match(here.stdout, /^Mawsom plugins for .+\n$/)
   assert.deepEqual([elsewhere.status, elsewhere.stdout], [0, here.stdout])
+})
+
+test('the test walks see a linked folder as the link that Git records', (t) => {
+  // in a scratch Git repository whose plugins/claude links to a folder that holds the same three files, git status
+  // shows the link as new and the tracked files behind it as deleted
+  const dir = copy(t)
+  git(['init', '-q'], dir)
+  git(['add', '-A'], dir)
+  const claude = join(temporary(t), 'claude')
+  renameSync(join(dir, 'plugins/claude'), claude)
+  symlinkSync(claude, join(dir, 'plugins/claude'))
+  const status = git(['status', '--porcelain=v1', '--untracked-files=all'], dir)
+  assert.match(status, /^.D plugins\/claude\/\.mcp\.json$/m)
+  assert.match(status, /^\?\? plugins\/claude$/m)
+  // so the inventory refuses plugins/claude, and the working tree holds the link but none of the files behind it
+  assert.throws(() => files(dir, 'plugins/claude'), assert.AssertionError)
+  assert.deepEqual(workingTree(dir).filter((path) => path.startsWith('plugins/')), ['plugins/claude'])
+  // the same holds when plugins/ itself is the link, for plugins/ and for each folder reached through it
+  rmSync(join(dir, 'plugins/claude'))
+  renameSync(claude, join(dir, 'plugins/claude'))
+  const plugins = join(temporary(t), 'plugins')
+  renameSync(join(dir, 'plugins'), plugins)
+  symlinkSync(plugins, join(dir, 'plugins'))
+  for (const folder of ['plugins', 'plugins/agent-plugins']) assert.throws(() => files(dir, folder), assert.AssertionError, folder)
+  assert.deepEqual(workingTree(dir).filter((path) => path.startsWith('plugins')), ['plugins'])
 })
