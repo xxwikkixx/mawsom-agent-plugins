@@ -402,6 +402,27 @@ test('each app has one known state', (t) => {
   }
 })
 
+test('each field that the build copies from source/mawsom.json is a string', (t) => {
+  // in a temporary copy, readSource throws an error that names the field and asks for a string when version is a
+  // number, description is missing or null, owner is a number, license is missing, or marketplace or repository is
+  // a one-item array
+  const dir = copy(t)
+  const source = json(dir, 'source/mawsom.json')
+  const without = (field) => Object.fromEntries(Object.entries(source).filter(([key]) => key !== field))
+  for (const [field, fields] of [
+    ['version', {...source, version: 2}],
+    ['description', without('description')],
+    ['description', {...source, description: null}],
+    ['owner', {...source, owner: 7}],
+    ['license', without('license')],
+    ['marketplace', {...source, marketplace: [source.marketplace]}],
+    ['repository', {...source, repository: [source.repository]}],
+  ]) {
+    writeFileSync(join(dir, 'source/mawsom.json'), JSON.stringify(fields))
+    assert.throws(() => readSource(dir), new RegExp(`\\b${field}\\b.*\\bstring\\b`), JSON.stringify(fields))
+  }
+})
+
 test('a tested record needs the app version, the plugin version and the date', (t) => {
   // in a temporary copy where vscode is approved, readSource throws /tested/, naming vscode and the missing field,
   // for a record without plugin, one without date, and one whose app is empty
