@@ -222,6 +222,27 @@ const RULES = [
       {at: 'how many tickets', text: "Show the person what you'll do: how many tickets you'll create, which issues go to which existing tickets, and where open questions go. Then wait for their OK. Until they give it, don't call `create_ticket`. Send each issue that a ticket already tracks to that ticket with `send_ticket_message` right away."},
     ],
   },
+  {
+    name: 'a yes covers one plan',
+    at: 'covers only the plan',
+    check(text) {
+      const rule = paragraph(text, 'covers only the plan')
+      assert.match(rule, /yes covers only the plan that they saw\./)
+      inOrder(rule, ['`revision_hash` changes', 'new summary', 'wait for a new yes'])
+      assert.doesNotMatch(rule, /(don't|do not|never|without) wait/i)
+      assert.match(rule, /go ahead covers a changed plan only if the person said that it does\./)
+      const retry = paragraph(text, "isn't the hash you passed")
+      inOrder(retry, ['new summary', 'wait for their yes to the new plan before you try again'])
+      assert.doesNotMatch(retry, /(don't|do not|never|without) wait/i)
+    },
+    wrong: [
+      "The person's yes covers the ticket, whichever plan they saw. Pass the plan's latest `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Then wait for a new yes. A direction to go ahead covers a changed plan only if the person said that it does.",
+      "The person's yes covers only the plan that they saw. Pass that plan's `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Don't wait for a new yes. A direction to go ahead covers a changed plan only if the person said that it does.",
+      "The person's yes covers only the plan that they saw. Pass that plan's `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Then wait for a new yes. A direction to go ahead covers a changed plan unless the person said that it doesn't.",
+      {at: "isn't the hash you passed", text: 'If `plan.revision_hash` isn\'t the hash you passed, the plan changed after the person saw it. Show them the new summary before you try again.'},
+      {at: "isn't the hash you passed", text: "If `plan.revision_hash` isn't the hash you passed, the plan changed after the person saw it. Show them the new summary, and try again with the new hash. Don't wait for their yes to the new plan before you try again."},
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
