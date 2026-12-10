@@ -23,7 +23,11 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 
 - If the person didn't name a project, call `list_projects` and ask the person which one to use. Before you say that a project doesn't exist, pass each `next_cursor` back as `cursor` until it is null.
 - If the project has more than one repository, ask the person which one to use.
-- To suggest a repository, run `git remote get-url origin` in the folder you're working in. Reduce that URL to `owner/repo`. Drop the scheme, any user name or token, the host, and a final `.git`. For example, `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git`, and `ssh://git@github.com/owner/repo` each become `owner/repo`. Never show or repeat the remote URL, because it can hold a token. Suggest the repository whose `full_name` is that `owner/repo`. If none matches, ask without a suggestion.
+- To suggest a repository, use the command below. It prints the `owner/repo` of the origin remote in the folder you're working in, or nothing. If your shell is PowerShell or cmd, ask without a suggestion. Run it exactly as written, in bash, zsh, or sh:
+  ```sh
+  git remote get-url origin 2>/dev/null | sed -nE -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\1#p'
+  ```
+  Never run `git remote get-url origin` on its own, and never show or repeat the remote URL, because the URL can hold a token. Suggest the repository whose `full_name` is that `owner/repo`. If the command prints nothing, or no `full_name` matches, ask without a suggestion.
 - For each issue, look for a ticket in the chosen project that already tracks it. The `search` filter matches the text you give it as written. Call `list_tickets` with the project's `project_id` and the issue's title as `search`. Call it once more for each reference that the issue names, such as "Drop Fake 1.1", with that reference alone as `search`. Before you decide that an issue isn't tracked, pass each `next_cursor` back as `cursor` until it is null.
 - Show the person what you'll do: how many tickets you'll create, which issues go to which existing tickets, and where open questions go. Then wait for their OK. Until they give it, don't call `create_ticket` or `send_ticket_message`. Each ticket starts Mawsom's planning, which uses the organization's monthly AI allowance. There is no other limit on how many tickets you create. Don't merge or drop issues.
 - After their OK, send each issue that a ticket already tracks to that ticket with `send_ticket_message`. Create no ticket for it.
