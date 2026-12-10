@@ -189,6 +189,8 @@ const PASS_CALLS = [
 ]
 // A wrong copy of each call's bullet: its beginning, then the wrong text.
 const forEachPassCall = (wrong) => PASS_CALLS.map(([, begins]) => ({at: begins, text: `${begins} ${wrong}`}))
+// The skill's bullet on whether an upload landed, with one meaning changed.
+const landed = (from, to) => paragraph(skill, 'whether an upload landed').replace(from, to)
 
 // Each check throws when the skill breaks its rule. Each wrong copy replaces the bullet that holds the rule's tokens, or
 // the tokens that the copy names. It reverses one meaning and keeps every other phrase that the check looks for.
@@ -465,15 +467,26 @@ const RULES = [
       assert.match(rule, /call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null\./)
       assert.match(rule, /Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size\./)
       const minutes = contract.upload.link_seconds / 60
-      assert.match(rule, new RegExp(`If its \`added_at\` is no earlier than ${minutes} minutes before the link's \`expires_at\`, the file is there\\.`))
-      assert.match(rule, /If no file matches, the file isn't there\./)
-      assert.match(rule, /Then don't report success and don't get a new link\./)
+      assert.ok(rule.includes(`The link was made ${minutes} minutes before its \`expires_at\`.`), 'when the link was made')
+      assert.match(rule, /If a matching file's `added_at` is no earlier than that, the file is there\./)
+      assert.match(rule, /Otherwise, the file isn't there, even if an older file matches\./)
+      inOrder(after(rule, 'Otherwise'), [
+        'Then call `create_upload_link` again with the same `filename`.',
+        'Send the same file with the new link.',
+        'Tell the person what that upload returns.',
+      ])
+      assert.doesNotMatch(rule, /\b(don't|do not|never) (get|send|report)\b/i)
     },
     wrong: [
-      "To see whether an upload landed, call `list_ticket_files` once, and read its first page. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then don't report success and don't get a new link. Tell the person what you found.",
-      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, whatever its `size_bytes`. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then don't report success and don't get a new link. Tell the person what you found.",
-      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. Whatever its `added_at`, the file is there. If no file matches, the file isn't there. Then don't report success and don't get a new link. Tell the person what you found.",
-      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then report success, but don't get a new link. Tell the person what you found.",
+      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then don't report success and don't get a new link. Tell the person what you found.",
+      landed('and pass each `next_cursor` back as `cursor` until it is null.', 'and read its first page.'),
+      landed("and whose `size_bytes` is your file's size.", 'whatever its `size_bytes`.'),
+      landed("If a matching file's `added_at` is no earlier than that, the file is there.", 'If a file matches, whatever its `added_at`, the file is there.'),
+      landed('even if an older file matches.', 'unless an older file matches.'),
+      landed('Then call `create_upload_link` again with the same `filename`.', 'Then run the same command again, with the same link.'),
+      landed('again with the same `filename`.', 'again with a new `filename`.'),
+      landed('Send the same file with the new link.', "Don't send the file again."),
+      landed('Tell the person what that upload returns.', 'Tell the person that the file is attached, whatever that upload returns.'),
     ],
   },
   {
