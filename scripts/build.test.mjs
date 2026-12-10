@@ -63,6 +63,8 @@ function files(dir) {
     .sort()
 }
 
+const tree = (dir) => Object.fromEntries(files(dir).map((path) => [path, read(dir, path)]))
+
 function workingTree() {
   return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
     .split('\0')
@@ -261,29 +263,24 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
   assert.throws(() => readSource(root, {serverUrl: 'http://mawsom.example/mcp', dev: true}), /serverUrl/)
   // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/
   for (const name of ['Mawsom', 'mawsom--local']) assert.throws(() => readSource(root, {name}), /name/, name)
+  // the refused builds below run in a scratch copy of the repository, never in the checkout itself
+  const repo = copy(t)
   // `build.mjs --server http://localhost:8000/mcp --name mawsom-local --out <tmp>` without --dev exits 1
   const out = temporary(t)
   const local = ['--server', 'http://localhost:8000/mcp', '--name', 'mawsom-local']
-  assert.equal(build(['scripts/build.mjs', ...local, '--out', out]).status, 1)
+  assert.equal(build(['scripts/build.mjs', ...local, '--out', out], repo).status, 1)
   assert.deepEqual(readdirSync(out), [])
   // `build.mjs --dev ... --out <a folder inside the repository>` exits 1 and writes nothing,
-  // also when the folder is reached through a symbolic link
-  const before = git(['status', '--porcelain=v1', '--untracked-files=all'])
-  const inside = join(root, `local-build-${process.pid}`)
-  t.after(() => rmSync(inside, {recursive: true, force: true}))
+  // also when the folder is reached through a symbolic link, or is the repository itself
   const link = join(temporary(t), 'repository')
-  symlinkSync(root, link)
-  for (const dir of [inside, join(link, `local-build-${process.pid}`)]) {
-    assert.equal(build(['scripts/build.mjs', '--dev', ...local, '--out', dir]).status, 1, dir)
+  symlinkSync(repo, link)
+  const before = tree(repo)
+  for (const dir of [join(repo, 'local'), join(link, 'local'), repo]) {
+    assert.equal(build(['scripts/build.mjs', '--dev', ...local, '--out', dir], repo).status, 1, dir)
   }
-  assert.equal(existsSync(inside), false)
-  assert.equal(git(['status', '--porcelain=v1', '--untracked-files=all']), before)
-  // in a temporary copy, `--out <the copy itself>` exits 1 and leaves its files as they were
-  const whole = copy(t)
-  assert.equal(build(['scripts/build.mjs', '--dev', ...local, '--out', whole], whole).status, 1)
-  assert.equal(read(whole, 'plugins/agent-plugins/mcp.json'), read(root, 'plugins/agent-plugins/mcp.json'))
+  assert.deepEqual(tree(repo), before)
   // `build.mjs --check --dev` exits 1
-  assert.equal(build(['scripts/build.mjs', '--check', '--dev']).status, 1)
+  assert.equal(build(['scripts/build.mjs', '--check', '--dev'], repo).status, 1)
 })
 
 test('each app has one known state', (t) => {
