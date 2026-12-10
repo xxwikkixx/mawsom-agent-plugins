@@ -187,10 +187,11 @@ test("the release files name Mawsom's production address, repository and VS Code
   for (const path of ['plugins/agent-plugins/mcp.json', 'plugins/claude/.mcp.json']) {
     assert.equal(json(root, path).mcpServers.mawsom.url, 'https://mawsom.com/mcp', path)
   }
-  // both plugin.json files: homepage 'https://mawsom.com/account/agents' and
+  // both plugin.json files: the first release's version '1.0.0', homepage 'https://mawsom.com/account/agents' and
   // repository 'https://github.com/xxwikkixx/mawsom-agent-plugins'
   for (const path of MANIFESTS) {
     const manifest = json(root, path)
+    assert.equal(manifest.version, '1.0.0', path)
     assert.equal(manifest.homepage, 'https://mawsom.com/account/agents', path)
     assert.equal(manifest.repository, 'https://github.com/xxwikkixx/mawsom-agent-plugins', path)
   }
