@@ -519,7 +519,8 @@ test('the skill source names the skill once, as name: <name> alone on the first 
 test('the skill copy keeps the source text and sets only its name', (t) => {
   // in a temporary copy, the copy of each source below is the source followed by the ## Sign in section, and the copy
   // that a build named mawsom-local writes differs from it only in the name line's value: comments and blank lines
-  // after the name, and a body that starts with an indented code block, stay as they are
+  // after the name, a body that starts with an indented code block, and spaces at the end of the last line stay as
+  // they are
   // CRLF line endings stay CRLF, in the Sign in section too
   const dir = copy(t)
   const copies = (skill) => {
@@ -531,7 +532,7 @@ test('the skill copy keeps the source text and sets only its name', (t) => {
     ]
   }
   const crlf = '---\r\nname: mawsom\r\ndescription: Manage tickets.\r\n---\r\n\r\n## The person decides\r\n'
-  for (const skill of ["---\nname: mawsom\n# The skill's id.\n  # kept\n\ndescription: Manage tickets.\n---\n\n    indented code\n\nText\n", crlf]) {
+  for (const skill of ["---\nname: mawsom\n# The skill's id.\n  # kept\n\ndescription: Manage tickets.\n---\n\n    indented code\n\nText  \n", crlf]) {
     const [packaged, local] = copies(skill)
     signIn(dir, packaged)
     assert.equal(local, `${skill.replace('name: mawsom', 'name: mawsom-local')}${packaged.slice(skill.length)}`)
