@@ -62,6 +62,7 @@ export function readSource(root, overrides = {}) {
     ...JSON.parse(readText(root, 'source/mawsom.json')),
     skill: readText(root, 'source/skill.md'),
   }
+  checkUnicode(source)
   const nameLine = `name: ${source.name}`
   if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
   if (overrides.name !== undefined) source.name = source.marketplace = overrides.name
@@ -83,6 +84,13 @@ function readText(root, path) {
   const text = bytes.toString('utf8')
   if (!isUtf8(bytes) || text.startsWith('\uFEFF')) throw new Error(`${path} must be saved as UTF-8 without a byte-order mark`)
   return text
+}
+
+function checkUnicode(fields, prefix = '') {
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value === 'string' && !value.isWellFormed()) throw new Error(`${prefix}${key} must be well-formed Unicode, with no lone surrogate such as \\ud800`)
+    if (typeof value === 'object' && value !== null) checkUnicode(value, `${prefix}${key}.`)
+  }
 }
 
 function checkServerUrl(serverUrl, dev) {
