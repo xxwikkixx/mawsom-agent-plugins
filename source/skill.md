@@ -65,10 +65,13 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 ## Attach files
 
 - Mawsom takes text, Markdown, PDF, DOCX, PNG, JPEG, and WebP files of up to 20 MiB each, from contributors and maintainers.
-- Call `create_upload_link`, and run the `command` that it returns within 10 minutes. Before you run it, replace `<file>` with `@` and the file's path, written as one word quoted for your shell. Never use the raw path. For example, write `'@/home/me/Review Notes.md'` in bash, zsh, or PowerShell. Inside single quotes, write a `'` in the path as `'\''` in bash or zsh, or as `''` in PowerShell.
-- On Windows, write `curl.exe` in place of `curl`. In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`.
-- On curl older than 7.76, write `--fail` in place of `--fail-with-body`. With `--fail`, curl shows only the HTTP status of a failed upload, so call `list_ticket_files` after any failure.
-- You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`.
+- Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, don't upload. Tell the person.
+- Run the `command` that `create_upload_link` returns within 10 minutes, exactly as it is, apart from these changes:
+  - Replace `<file>` with `@` and the file's path, written as one word quoted for your shell. Never use the raw path. For example, write `'@/home/me/Review Notes.md'` in bash, zsh, or PowerShell. Inside single quotes, write a `'` in the path as `'\''` in bash or zsh, or as `''` in PowerShell.
+  - On Windows, write `curl.exe` in place of `curl`. In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`.
+  - On curl older than 7.76, write `--fail` in place of `--fail-with-body`. With `--fail`, curl shows only the HTTP status of a failed upload, so call `list_ticket_files` after any failure.
+- Never add `-L` or any other option that follows a redirect. Never change the command's URL or its header. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.
+- You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`. Follow no redirect, and send the `code` nowhere else.
 - Send text of up to 16 KiB of UTF-8 through `attach_text` instead, as a `.txt`, `.md`, or `.markdown` file. The same file name and text sent again return the file already attached.
 - After an upload error, act on its code:
   - On `upload_link_expired`, call `create_upload_link` again.
@@ -92,4 +95,4 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 - Never put a password, cookie, token, or code in chat, a file, a guide, or a log.
 - The `code` from `create_upload_link` is a one-time credential. Send it only in the `Mawsom-Upload-Code` header of the upload to the link's `url`.
 - Send the `code` only when the link's `url` has the same origin as the address that the **Sign in** section names. The same origin means the same scheme, host, and port. Uploads go to `/api/mcp/uploads/` on that origin, not to `/mcp`.
-- Never show the `code`, write it down, or send it anywhere else.
+- Never show the `code`. Never write it to a file or a log, and never send it anywhere else.

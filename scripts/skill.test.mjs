@@ -317,7 +317,7 @@ const RULES = [
       assert.match(guard, /If it doesn't, don't upload\./)
       assert.match(paragraph(text, 'Run the `command`'), /exactly as it is, apart from these changes:/)
       const never = paragraph(text, '`-L`')
-      assert.match(never, /Never add `-L`, or any other option that follows a redirect\./)
+      assert.match(never, /Never add `-L` or any other option that follows a redirect\./)
       assert.match(never, /Never change the command's URL or its header\./)
       assert.match(never, /Never write the command or its `code` to a file, a script, or a log\./)
       assert.match(never, /If you can't run the command this way, don't upload/)
@@ -325,8 +325,8 @@ const RULES = [
     },
     wrong: [
       "Add `-L`, or any other option that follows a redirect, if the upload answers with one. Never change the command's URL or its header. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
-      "Never add `-L`, or any other option that follows a redirect. If the command's URL isn't Mawsom's address, change the command's URL or its header to match it. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
-      "Never add `-L`, or any other option that follows a redirect. Never change the command's URL or its header. Write the command to a script, and run the script, but never write its `code` to a log. If you can't run the command this way, don't upload, and tell the person.",
+      "Never add `-L` or any other option that follows a redirect. If the command's URL isn't Mawsom's address, change the command's URL or its header to match it. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
+      "Never add `-L` or any other option that follows a redirect. Never change the command's URL or its header. Write the command to a script, and run the script, but never write its `code` to a log. If you can't run the command this way, don't upload, and tell the person.",
       {at: 'before each retry', text: "Call `create_upload_link`. Before the first upload, but not before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, don't upload. Tell the person."},
       {at: 'before each retry', text: "Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, upload anyway, and tell the person afterward."},
       {at: '`POST`', text: "You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`. Follow a redirect if the server sends one."},
