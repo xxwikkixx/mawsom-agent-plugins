@@ -312,18 +312,50 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
   ]) {
     assert.throws(() => readSource(root, {serverUrl}), refused(serverUrl), serverUrl)
   }
-  assert.throws(() => readSource(root, {serverUrl: 'https://user:secret@mawsom.example/mcp'}), (error) => !error.message.includes('secret'))
+  for (const serverUrl of ['https://user:secret@mawsom.example/mcp', 'https://user:secret@MAWSOM.example:443/mcp']) {
+    assert.throws(() => readSource(root, {serverUrl}), (error) => !error.message.includes('secret'), serverUrl)
+  }
   assert.equal(readSource(root, {serverUrl: 'https://mawsom.example/mcp'}).serverUrl, 'https://mawsom.example/mcp')
-  // an address that differs only in letter case or an explicit default port is the same address, written the short way
-  assert.equal(readSource(root, {serverUrl: 'https://MAWSOM.example:443/mcp'}).serverUrl, 'https://mawsom.example/mcp')
+  // an address that URL parsing writes another way throws /serverUrl/ and names the way to write it: capitals, a default
+  // port, a space, a tab, a percent-encoded or non-ASCII host, backslashes, or an array that holds the address
+  const toWrite = (canonical) => (error) => /serverUrl/.test(error.message) && error.message.includes(canonical)
+  for (const [serverUrl, canonical] of [
+    ['https://MAWSOM.example:443/mcp', 'https://mawsom.example/mcp'],
+    ['HTTPS://mawsom.example/mcp', 'https://mawsom.example/mcp'],
+    ['https://mawsom.example/mcp ', 'https://mawsom.example/mcp'],
+    ['https://maw\tsom.example/mcp', 'https://mawsom.example/mcp'],
+    ['https://maws%6Fm.example/mcp', 'https://mawsom.example/mcp'],
+    ['https://mäwsom.example/mcp', 'https://xn--mwsom-gra.example/mcp'],
+    ['https:\\\\mawsom.example\\mcp', 'https://mawsom.example/mcp'],
+    [['https://mawsom.example/mcp'], 'https://mawsom.example/mcp'],
+  ]) {
+    assert.throws(() => readSource(root, {serverUrl}), toWrite(canonical), JSON.stringify(serverUrl))
+  }
+  // so in a temporary copy whose source/mawsom.json writes the address with capitals, the build exits 1, names the
+  // way to write it, and writes nothing
+  const capitals = copy(t)
+  writeFileSync(join(capitals, 'source/mawsom.json'), `${JSON.stringify({...json(capitals, 'source/mawsom.json'), serverUrl: 'https://MAWSOM.com/mcp'}, null, 2)}\n`)
+  const unbuilt = tree(capitals)
+  const refusal = build(['scripts/build.mjs'], capitals)
+  assert.equal(refusal.status, 1)
+  assert.match(refusal.stderr, /serverUrl/)
+  assert.ok(refusal.stderr.includes('https://mawsom.com/mcp'), refusal.stderr)
+  assert.deepEqual(tree(capitals), unbuilt)
   // {serverUrl: 'http://localhost:8000/mcp'} throws /serverUrl/ without dev, and works with {dev: true}
   // so does 127.0.0.1, and with dev, a loopback address over https works too
   for (const serverUrl of ['http://localhost:8000/mcp', 'http://127.0.0.1:8000/mcp']) {
     assert.throws(() => readSource(root, {serverUrl}), refused(serverUrl), serverUrl)
     assert.equal(readSource(root, {serverUrl, dev: true}).serverUrl, serverUrl)
   }
-  assert.equal(readSource(root, {serverUrl: 'http://localhost:80/mcp', dev: true}).serverUrl, 'http://localhost/mcp')
   assert.equal(readSource(root, {serverUrl: 'https://[::1]:8443/mcp', dev: true}).serverUrl, 'https://[::1]:8443/mcp')
+  // with dev too, a loopback address that URL parsing writes another way names the way to write it
+  for (const [serverUrl, canonical] of [
+    ['http://localhost:80/mcp', 'http://localhost/mcp'],
+    ['http://127.1:8000/mcp', 'http://127.0.0.1:8000/mcp'],
+    ['https://[0:0:0:0:0:0:0:1]:8443/mcp', 'https://[::1]:8443/mcp'],
+  ]) {
+    assert.throws(() => readSource(root, {serverUrl, dev: true}), toWrite(canonical), serverUrl)
+  }
   // {serverUrl: 'http://mawsom.example/mcp', dev: true} throws /serverUrl/, and so does http with a loopback host
   // other than localhost and 127.0.0.1, or a scheme other than http and https
   for (const serverUrl of ['http://mawsom.example/mcp', 'http://[::1]:8000/mcp', 'ftp://localhost:2121/mcp', 'ws://localhost:8000/mcp']) {
