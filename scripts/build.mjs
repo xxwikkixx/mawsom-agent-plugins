@@ -1,0 +1,273 @@
+import {existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs'
+import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {parseArgs} from 'node:util'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const NAME = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/
+const STATES = ['approved', 'pending', 'withheld']
+const LOOPBACK = ['localhost', '127.0.0.1']
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/
+const START = '<!-- install:start -->'
+const END = '<!-- install:end -->'
+
+export const APPS = Object.freeze([
+  {
+    id: 'copilot-cli',
+    name: 'GitHub Copilot CLI',
+    commands: ['copilot plugin marketplace add {repository}', 'copilot plugin install {name}@{marketplace}'],
+    link: null,
+    signIn: 'In Copilot CLI, run `/mcp auth {name}`.',
+    update: 'To update, run `copilot plugin update {name}`.',
+    uninstall: 'To uninstall, run `copilot plugin uninstall {name}`.',
+  },
+  {
+    id: 'vscode',
+    name: 'VS Code',
+    commands: [],
+    link: 'vscode://chat-plugin/install?source={repository}&plugin={name}',
+    signIn: 'Run **Chat: Open Customizations**, select **MCP Servers**, select **{name}**, then select **Authenticate**.',
+    update: 'To update, run **Chat: Open Customizations**, select **Plugins**, then select **Update** on **{name}**.',
+    uninstall: 'To uninstall, run **Chat: Open Customizations**, select **Plugins**, then select **Uninstall** on **{name}**.',
+  },
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    commands: ['claude plugin install {name} --marketplace {repository}'],
+    link: null,
+    signIn: 'In Claude Code, run `/mcp`, select `plugin:{name}:{name}`, then select **Authenticate**.',
+    update: 'To update, run `claude plugin marketplace update {marketplace}`, then `claude plugin update {name}@{marketplace}`.',
+    uninstall: 'To uninstall, run `claude plugin uninstall {name}@{marketplace}`.',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    commands: ['codex plugin marketplace add {repository}', 'codex plugin add {name}@{marketplace}'],
+    link: null,
+    signIn: 'Run `codex mcp login {name}`.',
+    update: 'To update, run `codex plugin marketplace upgrade {marketplace}`.',
+    uninstall: 'To uninstall, run `codex plugin remove {name}@{marketplace}`.',
+  },
+])
+
+export function readSource(root, overrides = {}) {
+  const source = {
+    ...JSON.parse(readFileSync(join(root, 'source/mawsom.json'), 'utf8')),
+    skill: readFileSync(join(root, 'source/skill.md'), 'utf8'),
+  }
+  if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
+  if (overrides.name !== undefined) source.name = source.marketplace = overrides.name
+  checkServerUrl(source.serverUrl, overrides.dev === true)
+  if (typeof source.name !== 'string' || !NAME.test(source.name)) throw new Error(`name must match ${NAME}: ${source.name}`)
+  checkApps(source.apps)
+  if (!FRONTMATTER.test(source.skill)) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
+  return source
+}
+
+function checkServerUrl(serverUrl, dev) {
+  const url = URL.canParse(serverUrl) ? new URL(serverUrl) : null
+  if (url === null || serverUrl !== `${url.origin}/mcp`) {
+    throw new Error(`serverUrl must be an origin followed by /mcp, with no query, fragment, user or password: ${serverUrl}`)
+  }
+  if (LOOPBACK.includes(url.hostname) ? !dev || url.port === '' : url.protocol !== 'https:') {
+    throw new Error(`serverUrl must use https, and only a --dev build may name localhost:<port> or 127.0.0.1:<port>: ${serverUrl}`)
+  }
+}
+
+function checkApps(apps) {
+  const ids = APPS.map((app) => app.id)
+  const given = Object.keys(apps ?? {})
+  for (const id of ids) {
+    if (!given.includes(id)) throw new Error(`apps lacks ${id}`)
+  }
+  for (const id of given) {
+    if (!ids.includes(id)) throw new Error(`apps names ${id}, which isn't one of ${ids.join(', ')}`)
+    if (!STATES.includes(apps[id])) throw new Error(`apps gives ${id} the state ${apps[id]}, which isn't one of ${STATES.join(', ')}`)
+  }
+}
+
+export function description(source) {
+  const names = approved(source).map((app) => app.name)
+  return names.length === 0 ? 'Mawsom plugins for coding agents' : `Mawsom plugins for ${new Intl.ListFormat('en').format(names)}`
+}
+
+export function render(source, readme) {
+  const manifest = {
+    name: source.name,
+    version: source.version,
+    description: source.description,
+    author: {name: source.owner},
+    homepage: `${new URL(source.serverUrl).origin}/account/agents`,
+    repository: `https://github.com/${source.repository}`,
+    license: source.license,
+    keywords: ['mawsom', 'tickets', 'mcp'],
+  }
+  const catalog = (folder) => ({
+    name: source.marketplace,
+    owner: {name: source.owner},
+    metadata: {description: source.description, version: source.version},
+    plugins: [{name: source.name, description: source.description, version: source.version, source: folder}],
+  })
+  const skill = skillCopy(source)
+  return new Map([
+    ['.github/plugin/marketplace.json', json(catalog('./plugins/agent-plugins'))],
+    ['.claude-plugin/marketplace.json', json(catalog('./plugins/claude'))],
+    ['.agents/plugins/marketplace.json', json({
+      name: source.marketplace,
+      interface: {displayName: 'Mawsom'},
+      plugins: [{
+        name: source.name,
+        source: {source: 'local', path: './plugins/agent-plugins'},
+        policy: {installation: 'AVAILABLE', authentication: 'ON_USE'},
+        category: 'Productivity',
+      }],
+    })],
+    ['plugins/agent-plugins/plugin.json', json({$schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', ...manifest})],
+    ['plugins/agent-plugins/mcp.json', json({
+      $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+      mcpServers: {[source.name]: {type: 'streamable-http', url: source.serverUrl}},
+    })],
+    [`plugins/agent-plugins/skills/${source.name}/SKILL.md`, skill],
+    ['plugins/claude/.claude-plugin/plugin.json', json(manifest)],
+    ['plugins/claude/.mcp.json', json({mcpServers: {[source.name]: {type: 'http', url: source.serverUrl}}})],
+    [`plugins/claude/skills/${source.name}/SKILL.md`, skill],
+    ['README.md', withInstallSection(readme, installSection(source))],
+  ])
+}
+
+const json = (value) => `${JSON.stringify(value, null, 2)}\n`
+
+const approved = (source) => APPS.filter((app) => source.apps[app.id] === 'approved')
+
+function skillCopy(source) {
+  const [, frontmatter, body] = FRONTMATTER.exec(source.skill)
+  return [
+    '---',
+    `name: ${source.name}`,
+    ...frontmatter.split('\n').filter((line) => !line.startsWith('name:')),
+    '---',
+    '',
+    body.trim(),
+    '',
+    '## Sign in',
+    '',
+    `Mawsom's address is \`${source.serverUrl}\`. The person signs in once, in the browser window that their app opens.`,
+    '',
+  ].join('\n')
+}
+
+function stepsFor(app, source) {
+  const fill = (template, encode = String) => template.replace(/\{(name|marketplace|repository)\}/g, (_, key) => encode(source[key]))
+  return {
+    ...app,
+    commands: app.commands.map((command) => fill(command)),
+    link: app.link && `https://vscode.dev/redirect?url=${encodeURIComponent(fill(app.link, encodeURIComponent))}`,
+    signIn: fill(app.signIn),
+    update: fill(app.update),
+    uninstall: fill(app.uninstall),
+  }
+}
+
+function installSection(source) {
+  const apps = approved(source).map((app) => stepsFor(app, source))
+  if (apps.length === 0) {
+    return [
+      '## Install',
+      '',
+      `No app has passed Mawsom's install and sign-in checks yet. Until one does, you can add \`${source.serverUrl}\` to your app as a remote MCP server.`,
+    ].join('\n')
+  }
+  const tested = apps.filter((app) => source.tested[app.id]).map((app) => {
+    const {app: version, plugin, date} = source.tested[app.id]
+    return `${app.name} ${version} and plugin ${plugin} on ${date}`
+  })
+  return [
+    '## Install',
+    '',
+    "Install the plugin with your app's steps below. You sign in once, in the browser window that your app opens.",
+    ...apps.flatMap((app) => [
+      '',
+      `### ${app.name}`,
+      '',
+      ...(app.link ? [`[Install the plugin in ${app.name}](${app.link}).`] : ['Install the plugin from a terminal:', '', '```sh', ...app.commands, '```']),
+      '',
+      `Then sign in. ${app.signIn}`,
+    ]),
+    '',
+    '## Update or uninstall',
+    '',
+    ...apps.map((app) => `- **${app.name}.** ${app.update} ${app.uninstall}`),
+    ...(tested.length > 0 ? ['', `Tested with ${tested.join(', ')}.`] : []),
+  ].join('\n')
+}
+
+function withInstallSection(readme, section) {
+  const start = readme.indexOf(START)
+  const end = readme.indexOf(END, start)
+  if (start === -1 || end === -1) throw new Error(`README.md needs ${START}, then ${END}`)
+  return `${readme.slice(0, start + START.length)}\n${section}\n${readme.slice(end)}`
+}
+
+const realPath = (path) => (existsSync(path) ? realpathSync(path) : join(realPath(dirname(path)), basename(path)))
+
+function outsideRepository(dir) {
+  const target = resolve(dir)
+  const path = relative(realPath(ROOT), realPath(target))
+  if (!(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path))) {
+    throw new Error(`--out must be outside the repository: ${target}`)
+  }
+  return target
+}
+
+function main(args) {
+  const {values} = parseArgs({
+    args,
+    options: {
+      check: {type: 'boolean'},
+      description: {type: 'boolean'},
+      dev: {type: 'boolean'},
+      server: {type: 'string'},
+      name: {type: 'string'},
+      out: {type: 'string'},
+    },
+  })
+  const local = ['dev', 'server', 'name', 'out'].filter((option) => values[option] !== undefined)
+  if (values.check || values.description) {
+    if (local.length > 0 || (values.check && values.description)) throw new Error('--check and --description each run alone')
+  } else if (local.length > 0 && values.out === undefined) {
+    throw new Error('--dev, --server and --name build into --out <dir>, a folder outside the repository')
+  }
+  const source = readSource(ROOT, {serverUrl: values.server, name: values.name, dev: values.dev})
+  if (values.description) {
+    console.log(description(source))
+    return
+  }
+  const files = render(source, readFileSync(join(ROOT, 'README.md'), 'utf8'))
+  if (values.check) {
+    const stale = [...files].flatMap(([path, text]) => {
+      if (!existsSync(join(ROOT, path))) return [`${path} is missing`]
+      return readFileSync(join(ROOT, path), 'utf8') === text ? [] : [`${path} differs from what npm run build writes`]
+    })
+    for (const line of stale) console.error(line)
+    if (stale.length > 0) process.exitCode = 1
+    return
+  }
+  let dir = ROOT
+  if (values.out !== undefined) {
+    dir = outsideRepository(values.out)
+    files.delete('README.md')
+  }
+  for (const [path, text] of files) {
+    mkdirSync(dirname(join(dir, path)), {recursive: true})
+    writeFileSync(join(dir, path), text)
+  }
+}
+
+if (process.argv[1] !== undefined && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main(process.argv.slice(2))
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}

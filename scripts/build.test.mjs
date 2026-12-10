@@ -1,0 +1,411 @@
+import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {basename, join, relative, sep} from 'node:path'
+import {test} from 'node:test'
+import {fileURLToPath} from 'node:url'
+import Ajv2020 from 'ajv/dist/2020.js'
+import {readSource, render} from './build.mjs'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const CATALOGS = ['.github/plugin/marketplace.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']
+const MANIFESTS = ['plugins/agent-plugins/plugin.json', 'plugins/claude/.claude-plugin/plugin.json']
+const VSCODE_LINK = 'https://vscode.dev/redirect?url=vscode%3A%2F%2Fchat-plugin%2Finstall%3Fsource%3Dxxwikkixx%252Fmawsom-agent-plugins%26plugin%3Dmawsom'
+const STEPS = [
+  {
+    id: 'copilot-cli',
+    commands: ['copilot plugin marketplace add xxwikkixx/mawsom-agent-plugins', 'copilot plugin install mawsom@mawsom-agent-plugins'],
+    signIn: 'In Copilot CLI, run `/mcp auth mawsom`.',
+    update: 'To update, run `copilot plugin update mawsom`.',
+    uninstall: 'To uninstall, run `copilot plugin uninstall mawsom`.',
+  },
+  {
+    id: 'vscode',
+    link: VSCODE_LINK,
+    signIn: 'Run **Chat: Open Customizations**, select **MCP Servers**, select **mawsom**, then select **Authenticate**.',
+    update: 'To update, run **Chat: Open Customizations**, select **Plugins**, then select **Update** on **mawsom**.',
+    uninstall: 'To uninstall, run **Chat: Open Customizations**, select **Plugins**, then select **Uninstall** on **mawsom**.',
+  },
+  {
+    id: 'claude-code',
+    commands: ['claude plugin install mawsom --marketplace xxwikkixx/mawsom-agent-plugins'],
+    signIn: 'In Claude Code, run `/mcp`, select `plugin:mawsom:mawsom`, then select **Authenticate**.',
+    update: 'To update, run `claude plugin marketplace update mawsom-agent-plugins`, then `claude plugin update mawsom@mawsom-agent-plugins`.',
+    uninstall: 'To uninstall, run `claude plugin uninstall mawsom@mawsom-agent-plugins`.',
+  },
+  {
+    id: 'codex',
+    commands: ['codex plugin marketplace add xxwikkixx/mawsom-agent-plugins', 'codex plugin add mawsom@mawsom-agent-plugins'],
+    signIn: 'Run `codex mcp login mawsom`.',
+    update: 'To update, run `codex plugin marketplace upgrade mawsom-agent-plugins`.',
+    uninstall: 'To uninstall, run `codex plugin remove mawsom@mawsom-agent-plugins`.',
+  },
+]
+const ALL = STEPS.map(({id}) => id)
+
+const build = (args, cwd = root) => spawnSync(process.execPath, args, {cwd, encoding: 'utf8'})
+const git = (args) => {
+  const run = spawnSync('git', args, {cwd: root, encoding: 'utf8'})
+  assert.equal(run.status, 0, run.stderr)
+  return run.stdout
+}
+const read = (dir, path) => readFileSync(join(dir, path), 'utf8')
+const json = (dir, path) => JSON.parse(read(dir, path))
+const states = (approved) => Object.fromEntries(ALL.map((id) => [id, approved.includes(id) ? 'approved' : 'pending']))
+const install = (step) => step.link ?? step.commands.join('\n')
+
+function files(dir) {
+  return readdirSync(dir, {recursive: true, withFileTypes: true})
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort()
+}
+
+function workingTree() {
+  return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+    .split('\0')
+    .filter((path) => path !== '' && existsSync(join(root, path)))
+}
+
+function temporary(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'mawsom-plugins-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  return dir
+}
+
+function copy(t) {
+  const dir = temporary(t)
+  cpSync(root, dir, {recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path))})
+  return dir
+}
+
+function withSource(t, changes) {
+  const dir = copy(t)
+  writeFileSync(join(dir, 'source/mawsom.json'), `${JSON.stringify({...json(dir, 'source/mawsom.json'), ...changes}, null, 2)}\n`)
+  const run = build(['scripts/build.mjs'], dir)
+  assert.equal(run.status, 0, run.stderr)
+  return dir
+}
+
+function installSection(readme) {
+  const start = readme.indexOf('<!-- install:start -->')
+  const end = readme.indexOf('<!-- install:end -->')
+  assert.ok(start >= 0 && end > start, 'README.md has both install markers, in order')
+  return readme.slice(start, end)
+}
+
+function assertInOrder(text, parts) {
+  let from = 0
+  for (const part of parts) {
+    const at = text.indexOf(part, from)
+    assert.ok(at >= 0, `missing, or out of order: ${part}`)
+    from = at + part.length
+  }
+}
+
+test('the committed plugin files are exactly what the generator writes', (t) => {
+  // spawnSync('node', ['scripts/build.mjs', '--check']).status === 0
+  const check = build(['scripts/build.mjs', '--check'])
+  assert.equal(check.status, 0, check.stderr)
+  assert.equal(check.stdout + check.stderr, '')
+  // in a temporary copy of the repository, append a space to plugins/claude/.mcp.json; --check there
+  // exits 1 and its stderr contains 'plugins/claude/.mcp.json'
+  // --check writes nothing, so the space stays
+  // a missing file is reported by its path too
+  const dir = copy(t)
+  appendFileSync(join(dir, 'plugins/claude/.mcp.json'), ' ')
+  rmSync(join(dir, 'plugins/agent-plugins/skills/mawsom/SKILL.md'))
+  const stale = build(['scripts/build.mjs', '--check'], dir)
+  assert.equal(stale.status, 1)
+  assert.match(stale.stderr, /plugins\/claude\/\.mcp\.json/)
+  assert.match(stale.stderr, /plugins\/agent-plugins\/skills\/mawsom\/SKILL\.md/)
+  assert.ok(read(dir, 'plugins/claude/.mcp.json').endsWith(' '))
+  assert.equal(existsSync(join(dir, 'plugins/agent-plugins/skills/mawsom/SKILL.md')), false)
+})
+
+test('the Agent Plugins files pass the official 1.0.0 schemas', () => {
+  // new Ajv2020({strict: true}) compiles each downloaded schema; plugin.json and mcp.json validate
+  const ajv = new Ajv2020({strict: true})
+  for (const name of ['plugin', 'mcp']) {
+    const validate = ajv.compile(json(root, `scripts/schemas/${name}.schema.json`))
+    assert.ok(validate(json(root, `plugins/agent-plugins/${name}.json`)), ajv.errorsText(validate.errors))
+  }
+})
+
+test('each app finds its own catalog, and each catalog offers mawsom from its folder', () => {
+  // the three catalogs deepEqual the table above, filled in with the source/mawsom.json values
+  const source = json(root, 'source/mawsom.json')
+  const listing = (folder) => ({
+    name: source.marketplace,
+    owner: {name: source.owner},
+    metadata: {description: source.description, version: source.version},
+    plugins: [{name: source.name, description: source.description, version: source.version, source: folder}],
+  })
+  assert.deepEqual(json(root, '.github/plugin/marketplace.json'), listing('./plugins/agent-plugins'))
+  assert.deepEqual(json(root, '.claude-plugin/marketplace.json'), listing('./plugins/claude'))
+  assert.deepEqual(json(root, '.agents/plugins/marketplace.json'), {
+    name: source.marketplace,
+    interface: {displayName: 'Mawsom'},
+    plugins: [{
+      name: source.name,
+      source: {source: 'local', path: './plugins/agent-plugins'},
+      policy: {installation: 'AVAILABLE', authentication: 'ON_USE'},
+      category: 'Productivity',
+    }],
+  })
+  // existsSync('marketplace.json') === false and existsSync('.plugin/marketplace.json') === false
+  assert.equal(existsSync(join(root, 'marketplace.json')), false)
+  assert.equal(existsSync(join(root, '.plugin/marketplace.json')), false)
+})
+
+test('every manifest names one plugin, one version and one address', () => {
+  // const {name, version, serverUrl} = readSource(root), so raising version needs no test edit
+  const {name, version, serverUrl} = readSource(root)
+  // both manifests: that name and that version
+  for (const path of MANIFESTS) {
+    const manifest = json(root, path)
+    assert.equal(manifest.name, name, path)
+    assert.equal(manifest.version, version, path)
+  }
+  // mcp.json mcpServers deepEqual {[name]: {type: 'streamable-http', url: serverUrl}}
+  assert.deepEqual(json(root, 'plugins/agent-plugins/mcp.json').mcpServers, {[name]: {type: 'streamable-http', url: serverUrl}})
+  // .mcp.json mcpServers deepEqual {[name]: {type: 'http', url: serverUrl}}
+  assert.deepEqual(json(root, 'plugins/claude/.mcp.json').mcpServers, {[name]: {type: 'http', url: serverUrl}})
+  // the skill's Sign in section names that address and the browser, and no app
+  const signIn = read(root, `plugins/agent-plugins/skills/${name}/SKILL.md`).split('\n## Sign in\n')[1]
+  assert.ok(signIn.includes(`\`${serverUrl}\``))
+  assert.match(signIn, /browser/)
+  assert.doesNotMatch(signIn, /copilot|vs ?code|claude|codex/i)
+})
+
+test("the release files name Mawsom's production address, repository and VS Code link", (t) => {
+  // mcpServers.mawsom.url === 'https://mawsom.com/mcp' in plugins/agent-plugins/mcp.json and plugins/claude/.mcp.json
+  for (const path of ['plugins/agent-plugins/mcp.json', 'plugins/claude/.mcp.json']) {
+    assert.equal(json(root, path).mcpServers.mawsom.url, 'https://mawsom.com/mcp', path)
+  }
+  // both plugin.json files: homepage 'https://mawsom.com/account/agents' and
+  // repository 'https://github.com/xxwikkixx/mawsom-agent-plugins'
+  for (const path of MANIFESTS) {
+    const manifest = json(root, path)
+    assert.equal(manifest.homepage, 'https://mawsom.com/account/agents', path)
+    assert.equal(manifest.repository, 'https://github.com/xxwikkixx/mawsom-agent-plugins', path)
+  }
+  // each catalog's name is 'mawsom-agent-plugins', and its one plugin entry is named 'mawsom'
+  for (const path of CATALOGS) {
+    const catalog = json(root, path)
+    assert.equal(catalog.name, 'mawsom-agent-plugins', path)
+    assert.deepEqual(catalog.plugins.map((plugin) => plugin.name), ['mawsom'], path)
+  }
+  // in a temporary copy whose apps are all approved, the README holds each app's Global Constraints install
+  // line or lines, written out in this test, character for character, and its link is exactly the Global
+  // Constraints VS Code link, and
+  // new URL(new URL(link).searchParams.get('url')) has protocol 'vscode:', host 'chat-plugin', pathname
+  // '/install', searchParams source 'xxwikkixx/mawsom-agent-plugins' and plugin 'mawsom'
+  const readme = read(withSource(t, {apps: states(ALL)}), 'README.md')
+  for (const step of STEPS.filter((step) => step.commands)) assert.ok(readme.includes(step.commands.join('\n')), step.id)
+  const links = readme.match(/https:\/\/vscode\.dev\/[^)\s]*/g)
+  assert.deepEqual([...new Set(links)], [VSCODE_LINK])
+  const target = new URL(new URL(links[0]).searchParams.get('url'))
+  assert.equal(target.protocol, 'vscode:')
+  assert.equal(target.host, 'chat-plugin')
+  assert.equal(target.pathname, '/install')
+  assert.equal(target.searchParams.get('source'), 'xxwikkixx/mawsom-agent-plugins')
+  assert.equal(target.searchParams.get('plugin'), 'mawsom')
+  // no file that `git ls-files -z --cached --others --exclude-standard` lists, apart from scripts/build.mjs
+  // and scripts/build.test.mjs, contains 'localhost' or '127.0.0.1'
+  const exempt = ['scripts/build.mjs', 'scripts/build.test.mjs']
+  const loopback = workingTree().filter((path) => !exempt.includes(path) && /localhost|127\.0\.0\.1/i.test(read(root, path)))
+  assert.deepEqual(loopback, [])
+})
+
+test('the plugins carry only a manifest, an address and the skill', () => {
+  // files under plugins/agent-plugins: ['mcp.json', 'plugin.json', 'skills/mawsom/SKILL.md']
+  assert.deepEqual(files(join(root, 'plugins/agent-plugins')), ['mcp.json', 'plugin.json', 'skills/mawsom/SKILL.md'])
+  // files under plugins/claude: ['.claude-plugin/plugin.json', '.mcp.json', 'skills/mawsom/SKILL.md']
+  assert.deepEqual(files(join(root, 'plugins/claude')), ['.claude-plugin/plugin.json', '.mcp.json', 'skills/mawsom/SKILL.md'])
+  // the two SKILL.md files are byte-identical
+  const skill = (folder) => readFileSync(join(root, folder, 'skills/mawsom/SKILL.md'))
+  assert.ok(skill('plugins/agent-plugins').equals(skill('plugins/claude')))
+  // each copy is source/skill.md, whose frontmatter starts with its name, followed by a ## Sign in section
+  const generated = skill('plugins/claude').toString('utf8')
+  const source = read(root, 'source/skill.md').trimEnd()
+  assert.ok(generated.startsWith(source))
+  assert.ok(generated.slice(source.length).startsWith('\n\n## Sign in\n'))
+})
+
+test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --dev', (t) => {
+  // readSource throws /serverUrl/ for each of 'http://mawsom.example/mcp', 'https://mawsom.example/mcp/',
+  // 'https://mawsom.example/', 'https://mawsom.example/mcp?x=1' and 'https://u:p@mawsom.example/mcp'
+  // also for a fragment, and for a loopback address over https without dev
+  for (const serverUrl of [
+    'http://mawsom.example/mcp',
+    'https://mawsom.example/mcp/',
+    'https://mawsom.example/',
+    'https://mawsom.example/mcp?x=1',
+    'https://u:p@mawsom.example/mcp',
+    'https://mawsom.example/mcp#x',
+    'https://localhost:8443/mcp',
+  ]) {
+    assert.throws(() => readSource(root, {serverUrl}), /serverUrl/, serverUrl)
+  }
+  assert.equal(readSource(root, {serverUrl: 'https://mawsom.example/mcp'}).serverUrl, 'https://mawsom.example/mcp')
+  // {serverUrl: 'http://localhost:8000/mcp'} throws /serverUrl/ without dev, and works with {dev: true}
+  // so does 127.0.0.1
+  for (const serverUrl of ['http://localhost:8000/mcp', 'http://127.0.0.1:8000/mcp']) {
+    assert.throws(() => readSource(root, {serverUrl}), /serverUrl/, serverUrl)
+    assert.equal(readSource(root, {serverUrl, dev: true}).serverUrl, serverUrl)
+  }
+  // {serverUrl: 'http://mawsom.example/mcp', dev: true} throws /serverUrl/
+  assert.throws(() => readSource(root, {serverUrl: 'http://mawsom.example/mcp', dev: true}), /serverUrl/)
+  // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/
+  for (const name of ['Mawsom', 'mawsom--local']) assert.throws(() => readSource(root, {name}), /name/, name)
+  // `build.mjs --server http://localhost:8000/mcp --name mawsom-local --out <tmp>` without --dev exits 1
+  const out = temporary(t)
+  const local = ['--server', 'http://localhost:8000/mcp', '--name', 'mawsom-local']
+  assert.equal(build(['scripts/build.mjs', ...local, '--out', out]).status, 1)
+  assert.deepEqual(readdirSync(out), [])
+  // `build.mjs --dev ... --out <a folder inside the repository>` exits 1 and writes nothing,
+  // also when the folder is reached through a symbolic link
+  const before = git(['status', '--porcelain=v1', '--untracked-files=all'])
+  const inside = join(root, `local-build-${process.pid}`)
+  t.after(() => rmSync(inside, {recursive: true, force: true}))
+  const link = join(temporary(t), 'repository')
+  symlinkSync(root, link)
+  for (const dir of [inside, join(link, `local-build-${process.pid}`)]) {
+    assert.equal(build(['scripts/build.mjs', '--dev', ...local, '--out', dir]).status, 1, dir)
+  }
+  assert.equal(existsSync(inside), false)
+  assert.equal(git(['status', '--porcelain=v1', '--untracked-files=all']), before)
+  // in a temporary copy, `--out <the copy itself>` exits 1 and leaves its files as they were
+  const whole = copy(t)
+  assert.equal(build(['scripts/build.mjs', '--dev', ...local, '--out', whole], whole).status, 1)
+  assert.equal(read(whole, 'plugins/agent-plugins/mcp.json'), read(root, 'plugins/agent-plugins/mcp.json'))
+  // `build.mjs --check --dev` exits 1
+  assert.equal(build(['scripts/build.mjs', '--check', '--dev']).status, 1)
+})
+
+test('each app has one known state', (t) => {
+  // in a temporary copy, readSource throws /apps/ when apps lacks codex, adds 'cursor', or gives codex the
+  // state 'verified'
+  const dir = copy(t)
+  const source = json(dir, 'source/mawsom.json')
+  const {codex, ...withoutCodex} = source.apps
+  for (const apps of [withoutCodex, {...source.apps, cursor: 'pending'}, {...source.apps, codex: 'verified'}]) {
+    writeFileSync(join(dir, 'source/mawsom.json'), JSON.stringify({...source, apps}))
+    assert.throws(() => readSource(dir), /apps/, JSON.stringify(apps))
+  }
+  // each of the three states is accepted
+  for (const state of ['approved', 'pending', 'withheld']) {
+    writeFileSync(join(dir, 'source/mawsom.json'), JSON.stringify({...source, apps: {...source.apps, codex: state}}))
+    assert.equal(readSource(dir).apps.codex, state)
+  }
+})
+
+test('the skill copy needs the frontmatter of source/skill.md', (t) => {
+  // in a temporary copy whose source/skill.md has no frontmatter, readSource throws /skill/
+  const dir = copy(t)
+  writeFileSync(join(dir, 'source/skill.md'), '## The person decides\n')
+  assert.throws(() => readSource(dir), /skill/)
+  // with frontmatter that names the skill second, the copy's frontmatter starts with name, then the other fields
+  writeFileSync(join(dir, 'source/skill.md'), '---\ndescription: Manage tickets.\nname: other\n---\n\n## The person decides\n')
+  assert.equal(build(['scripts/build.mjs'], dir).status, 0)
+  assert.ok(read(dir, 'plugins/claude/skills/mawsom/SKILL.md').startsWith('---\nname: mawsom\ndescription: Manage tickets.\n---\n'))
+})
+
+test('the packaged plugin and the catalogs never depend on which apps are approved', (t) => {
+  // in temporary copies with no app, one app and all four apps approved, every file under plugins/ and every
+  // catalog is byte-identical to the real repository's, and --check exits 0
+  const packaged = (dir) => [...files(join(dir, 'plugins')).map((path) => `plugins/${path}`), ...CATALOGS]
+  const expected = packaged(root)
+  for (const approved of [[], ['vscode'], ALL]) {
+    const dir = withSource(t, {apps: states(approved)})
+    assert.deepEqual(packaged(dir), expected)
+    for (const path of expected) assert.ok(readFileSync(join(dir, path)).equals(readFileSync(join(root, path))), path)
+    assert.equal(build(['scripts/build.mjs', '--check'], dir).status, 0)
+  }
+})
+
+test('a local build is a separate plugin and leaves the repository alone', (t) => {
+  // before: the sha256 of every file that `git ls-files -z --cached --others --exclude-standard` lists,
+  // and `git status --porcelain=v1 --untracked-files=all`
+  const snapshot = () => ({
+    hashes: Object.fromEntries(workingTree().map((path) => [path, createHash('sha256').update(readFileSync(join(root, path))).digest('hex')])),
+    status: git(['status', '--porcelain=v1', '--untracked-files=all']),
+  })
+  const before = snapshot()
+  // after --dev --server http://localhost:8000/mcp --name mawsom-local --out <tmp>:
+  const out = join(temporary(t), 'local')
+  const run = build(['scripts/build.mjs', '--dev', '--server', 'http://localhost:8000/mcp', '--name', 'mawsom-local', '--out', out])
+  assert.equal(run.status, 0, run.stderr)
+  // <tmp>/plugins/agent-plugins/mcp.json mcpServers['mawsom-local'].url === 'http://localhost:8000/mcp'
+  assert.equal(json(out, 'plugins/agent-plugins/mcp.json').mcpServers['mawsom-local'].url, 'http://localhost:8000/mcp')
+  // <tmp>/plugins/agent-plugins/plugin.json homepage === 'http://localhost:8000/account/agents'
+  assert.equal(json(out, 'plugins/agent-plugins/plugin.json').homepage, 'http://localhost:8000/account/agents')
+  // <tmp>/.agents/plugins/marketplace.json name === 'mawsom-local'
+  assert.equal(json(out, '.agents/plugins/marketplace.json').name, 'mawsom-local')
+  // <tmp>/plugins/claude/skills/mawsom-local/SKILL.md starts with '---\nname: mawsom-local\n'
+  assert.ok(read(out, 'plugins/claude/skills/mawsom-local/SKILL.md').startsWith('---\nname: mawsom-local\n'))
+  // the local build has no README.md
+  assert.equal(existsSync(join(out, 'README.md')), false)
+  // the hashes and the status deepEqual their values from before, so the test passes with uncommitted work
+  assert.deepEqual(snapshot(), before)
+})
+
+test('the README gives each approved app its exact install, sign-in, update and uninstall steps', (t) => {
+  // in a temporary copy whose apps are all approved, the install section holds, for each app in APPS order,
+  // its install lines, sign-in, update and uninstall sentences, and the VS Code link for 'vscode'
+  // install and sign-in for every app come before update and uninstall for every app
+  const all = installSection(read(withSource(t, {apps: states(ALL)}), 'README.md'))
+  assertInOrder(all, [
+    ...STEPS.flatMap((step) => [install(step), step.signIn]),
+    ...STEPS.flatMap((step) => [step.update, step.uninstall]),
+  ])
+  // in a copy where only copilot-cli and claude-code are approved, the README names neither VS Code nor Codex
+  // and still gives the steps of those two
+  const two = read(withSource(t, {apps: states(['copilot-cli', 'claude-code'])}), 'README.md')
+  assert.doesNotMatch(two, /vs ?code|codex/i)
+  const listed = STEPS.filter((step) => ['copilot-cli', 'claude-code'].includes(step.id))
+  assertInOrder(installSection(two), [
+    ...listed.flatMap((step) => [install(step), step.signIn]),
+    ...listed.flatMap((step) => [step.update, step.uninstall]),
+  ])
+  // in a copy where no app is approved, the install section names no app and gives the empty-state text
+  // with serverUrl
+  const none = installSection(read(withSource(t, {apps: states([])}), 'README.md'))
+  assert.doesNotMatch(none, /copilot|vs ?code|claude|codex/i)
+  assert.match(none, /No app has passed Mawsom's [^.]*checks yet\./)
+  assert.match(none, /`https:\/\/mawsom\.com\/mcp`[^.]* as a remote MCP server\./)
+  // render throws when the README lacks either marker, or has them in the wrong order
+  const source = readSource(root)
+  for (const readme of ['<!-- install:start -->\n', '<!-- install:end -->\n', '<!-- install:end -->\n<!-- install:start -->\n']) {
+    assert.throws(() => render(source, readme), /README\.md/, readme)
+  }
+})
+
+test('the description and the tested line name only approved apps', (t) => {
+  // in a copy where copilot-cli and vscode are approved, codex is withheld, and tested holds vscode and codex:
+  // `build.mjs --description` prints 'Mawsom plugins for GitHub Copilot CLI and VS Code', and the README's
+  // tested line names VS Code with its app version, the plugin version it was tested with and its date, and
+  // not Codex
+  const tested = {
+    vscode: {app: '1.149.0', plugin: '0.9.0', date: '2026-12-20'},
+    codex: {app: '0.174.0', plugin: '1.0.0', date: '2026-12-21'},
+  }
+  const some = withSource(t, {apps: {'copilot-cli': 'approved', vscode: 'approved', 'claude-code': 'pending', codex: 'withheld'}, tested})
+  assert.equal(build(['scripts/build.mjs', '--description'], some).stdout, 'Mawsom plugins for GitHub Copilot CLI and VS Code\n')
+  const readme = read(some, 'README.md')
+  assert.ok(installSection(readme).trimEnd().endsWith('\n\nTested with VS Code 1.149.0 and plugin 0.9.0 on 2026-12-20.'))
+  assert.doesNotMatch(readme, /codex/i)
+  // in a copy with no approved app: 'Mawsom plugins for coding agents', and no tested line
+  const none = withSource(t, {apps: states([]), tested})
+  assert.equal(build(['scripts/build.mjs', '--description'], none).stdout, 'Mawsom plugins for coding agents\n')
+  assert.doesNotMatch(read(none, 'README.md'), /Tested with/)
+  // `node <root>/scripts/build.mjs --description`, started from os.tmpdir(), prints the same line as from the root
+  const here = build(['scripts/build.mjs', '--description'])
+  const elsewhere = build([join(root, 'scripts/build.mjs'), '--description'], tmpdir())
+  assert.equal(here.status, 0, here.stderr)
+  assert.match(here.stdout, /^Mawsom plugins for .+\n$/)
+  assert.deepEqual([elsewhere.status, elsewhere.stdout], [0, here.stdout])
+})

@@ -1,0 +1,17 @@
+{
+  "name": "mawsom",
+  "version": "1.0.0",
+  "description": "Create and manage Mawsom tickets from your agent: turn a list of issues into tickets, answer Mawsom's questions, and mark tickets ready to hand off.",
+  "serverUrl": "https://mawsom.com/mcp",
+  "marketplace": "mawsom-agent-plugins",
+  "repository": "xxwikkixx/mawsom-agent-plugins",
+  "owner": "Mawsom",
+  "license": "MIT",
+  "apps": {
+    "copilot-cli": "pending",
+    "vscode": "pending",
+    "claude-code": "pending",
+    "codex": "pending"
+  },
+  "tested": {}
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mawsom",
+  "version": "1.0.0",
+  "description": "Create and manage Mawsom tickets from your agent: turn a list of issues into tickets, answer Mawsom's questions, and mark tickets ready to hand off.",
+  "author": {
+    "name": "Mawsom"
+  },
+  "homepage": "https://mawsom.com/account/agents",
+  "repository": "https://github.com/xxwikkixx/mawsom-agent-plugins",
+  "license": "MIT",
+  "keywords": [
+    "mawsom",
+    "tickets",
+    "mcp"
+  ]
+}

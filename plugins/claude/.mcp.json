@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mawsom": {
+      "type": "http",
+      "url": "https://mawsom.com/mcp"
+    }
+  }
+}
