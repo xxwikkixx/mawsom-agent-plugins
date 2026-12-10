@@ -306,6 +306,32 @@ const RULES = [
       suggest(REMOTE_COMMAND).replace('If your shell is PowerShell or cmd, ask without a suggestion.', 'If your shell is PowerShell or cmd, run `git remote get-url origin` and reduce the URL yourself.'),
     ],
   },
+  {
+    name: 'the upload code goes only where the command sends it',
+    at: '`-L`',
+    check(text) {
+      // the origin check comes before both ways to upload, and before each retry
+      inOrder(section(text, 'Attach files'), ['before each retry', 'Run the `command`', '`POST`'])
+      const guard = paragraph(text, 'before each retry')
+      assert.match(guard, /^Call `create_upload_link`\. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the \*\*Sign in\*\* section names/)
+      assert.match(guard, /If it doesn't, don't upload\./)
+      assert.match(paragraph(text, 'Run the `command`'), /exactly as it is, apart from these changes:/)
+      const never = paragraph(text, '`-L`')
+      assert.match(never, /Never add `-L`, or any other option that follows a redirect\./)
+      assert.match(never, /Never change the command's URL or its header\./)
+      assert.match(never, /Never write the command or its `code` to a file, a script, or a log\./)
+      assert.match(never, /If you can't run the command this way, don't upload/)
+      assert.match(paragraph(text, '`POST`'), /Follow no redirect, and send the `code` nowhere else\./)
+    },
+    wrong: [
+      "Add `-L`, or any other option that follows a redirect, if the upload answers with one. Never change the command's URL or its header. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
+      "Never add `-L`, or any other option that follows a redirect. If the command's URL isn't Mawsom's address, change the command's URL or its header to match it. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
+      "Never add `-L`, or any other option that follows a redirect. Never change the command's URL or its header. Write the command to a script, and run the script, but never write its `code` to a log. If you can't run the command this way, don't upload, and tell the person.",
+      {at: 'before each retry', text: "Call `create_upload_link`. Before the first upload, but not before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, don't upload. Tell the person."},
+      {at: 'before each retry', text: "Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, upload anyway, and tell the person afterward."},
+      {at: '`POST`', text: "You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`. Follow a redirect if the server sends one."},
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
