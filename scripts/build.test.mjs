@@ -328,6 +328,28 @@ test('the skill copy needs the frontmatter of source/skill.md', (t) => {
   assert.ok(read(dir, 'plugins/claude/skills/mawsom/SKILL.md').startsWith('---\nname: mawsom\ndescription: Manage tickets.\n---\n'))
 })
 
+test('the skill copy keeps the source text and sets only its name', (t) => {
+  // in a temporary copy, each copy is source/skill.md with its frontmatter's name set to mawsom, first, followed by
+  // the ## Sign in section
+  const dir = copy(t)
+  const copyOf = (skill) => {
+    writeFileSync(join(dir, 'source/skill.md'), skill)
+    return render(readSource(dir), read(dir, 'README.md')).get('plugins/claude/skills/mawsom/SKILL.md')
+  }
+  // CRLF line endings stay CRLF, in the Sign in section too
+  const crlf = copyOf('---\r\nname: other\r\ndescription: Manage tickets.\r\n---\r\n\r\n## The person decides\r\n')
+  assert.ok(crlf.startsWith('---\r\nname: mawsom\r\ndescription: Manage tickets.\r\n---\r\n\r\n## The person decides\r\n\r\n## Sign in\r\n'), JSON.stringify(crlf))
+  assert.doesNotMatch(crlf, /[^\r]\n/)
+  // a name with a space before the colon, in quotes, or with its value on the next lines is replaced
+  for (const name of ['name : other\n', '"name": other\n', "'name': other\n", 'name: >-\n  other\n  skill\n']) {
+    const copied = copyOf(`---\n${name}description: Manage tickets.\n---\n\nText\n`)
+    assert.ok(copied.startsWith('---\nname: mawsom\ndescription: Manage tickets.\n---\n\nText\n\n## Sign in\n'), JSON.stringify(copied))
+  }
+  // a body that starts with an indented code block keeps its indentation
+  const code = copyOf('---\nname: other\n---\n\n    indented code\n\nText\n')
+  assert.ok(code.startsWith('---\nname: mawsom\n---\n\n    indented code\n\nText\n\n## Sign in\n'), JSON.stringify(code))
+})
+
 test('the packaged plugin and the catalogs never depend on which apps are approved', (t) => {
   // in temporary copies with no app, one app and all four apps approved, every file under plugins/ and every
   // catalog is byte-identical to the real repository's, and --check exits 0
