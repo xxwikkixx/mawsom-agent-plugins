@@ -839,3 +839,34 @@ test("the working tree is Git's listing less what Git reports gone, and never a 
   git(['update-index', '--assume-unchanged', 'plugins/claude/plugin.json'], dir)
   assert.throws(() => workingTree(dir), assert.AssertionError)
 })
+
+test("each git call runs in the repository that its test means, whatever the caller's GIT_ variables say", (t) => {
+  // a caller repository whose index holds caller.txt
+  const caller = temporary(t)
+  writeFileSync(join(caller, 'caller.txt'), 'caller\n')
+  git(['init', '-q'], caller)
+  git(['add', 'caller.txt'], caller)
+  const index = () => readFileSync(join(caller, '.git/index'))
+  const before = {index: index(), status: git(['status', '--porcelain=v1', '--untracked-files=all'])}
+  // a pre-commit hook runs the tests with GIT_INDEX_FILE set, and a shell can export GIT_DIR
+  const hostile = {GIT_DIR: join(caller, '.git'), GIT_INDEX_FILE: join(caller, '.git/index')}
+  const saved = Object.fromEntries(Object.keys(hostile).map((key) => [key, process.env[key]]))
+  let after
+  try {
+    Object.assign(process.env, hostile)
+    // what the scratch-repository tests do, then what the checkout's tests read
+    const dir = temporary(t)
+    writeFileSync(join(dir, 'scratch.txt'), 'scratch\n')
+    git(['init', '-q'], dir)
+    git(['add', '-A'], dir)
+    after = {listing: workingTree(dir), status: git(['status', '--porcelain=v1', '--untracked-files=all'])}
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  assert.ok(index().equals(before.index), "the caller's index")
+  assert.deepEqual(after.listing, ['scratch.txt'])
+  assert.equal(after.status, before.status, "the checkout's status")
+})
