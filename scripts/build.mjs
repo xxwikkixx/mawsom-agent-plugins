@@ -138,6 +138,9 @@ function checkSkill(skill, nameLine) {
 }
 
 function checkTested(tested) {
+  if (typeof tested !== 'object' || tested === null || Array.isArray(tested)) {
+    throw new Error('tested must be an object that maps each app to its record, written as {} before any app has one')
+  }
   for (const [id, record] of Object.entries(tested)) {
     const missing = ['app', 'plugin', 'date'].find((field) => typeof record?.[field] !== 'string' || record[field] === '')
     if (missing !== undefined) throw new Error(`tested.${id} needs a non-empty ${missing}`)
