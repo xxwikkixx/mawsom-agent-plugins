@@ -63,7 +63,7 @@ export function readSource(root, overrides = {}) {
   }
   if (overrides.serverUrl !== undefined) source.serverUrl = overrides.serverUrl
   if (overrides.name !== undefined) source.name = source.marketplace = overrides.name
-  source.serverUrl = serverAddress(source.serverUrl, overrides.dev === true)
+  checkServerUrl(source.serverUrl, overrides.dev === true)
   if (typeof source.name !== 'string' || source.name.length > 64 || !NAME.test(source.name)) {
     throw new Error(`name must match ${NAME} and have at most 64 characters: ${source.name}`)
   }
@@ -77,7 +77,7 @@ export function readSource(root, overrides = {}) {
   return source
 }
 
-function serverAddress(serverUrl, dev) {
+function checkServerUrl(serverUrl, dev) {
   const url = URL.canParse(serverUrl) ? new URL(serverUrl) : null
   if (url === null || url.href !== `${url.origin}/mcp`) {
     throw new Error('serverUrl must be an origin followed by /mcp, with no query, fragment, user or password')
@@ -86,7 +86,7 @@ function serverAddress(serverUrl, dev) {
     throw new Error('serverUrl must use https, or http with localhost or 127.0.0.1 in a --dev build')
   }
   if (!dev && isLoopback(url.hostname)) throw new Error('serverUrl names a loopback host, which only a --dev build may use')
-  return url.href
+  if (serverUrl !== url.href) throw new Error(`serverUrl must be written as ${url.href}, the form that the generated files carry`)
 }
 
 function isLoopback(hostname) {
