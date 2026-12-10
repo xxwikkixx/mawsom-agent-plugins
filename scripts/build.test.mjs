@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {basename, join} from 'node:path'
+import {basename, dirname, join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import Ajv2020 from 'ajv/dist/2020.js'
@@ -65,8 +65,10 @@ function entries(dir, folder = '') {
   })
 }
 
+const assertUnlinked = (dir, folder) => assert.equal(realpathSync(join(dir, folder)), join(realpathSync(dir), folder), `${folder} is reached through a symbolic link`)
+
 function files(dir, folder = '') {
-  assert.equal(realpathSync(join(dir, folder)), join(realpathSync(dir), folder), `${folder} is reached through a symbolic link`)
+  assertUnlinked(dir, folder)
   return entries(join(dir, folder))
     .map(({path, entry}) => {
       assert.ok(entry.isFile(), `${path} is not a regular file`)
@@ -84,8 +86,10 @@ const tree = (dir) => Object.fromEntries(entries(dir).map(({path}) => [path, con
 
 function workingTree(dir = root) {
   const list = (args) => git([...args, '-z'], dir).split('\0').filter((path) => path !== '')
-  const deleted = list(['diff', '--name-only', '--diff-filter=D'])
-  return list(['ls-files', '--cached', '--others', '--exclude-standard']).filter((path) => !deleted.includes(path))
+  const gone = list(['diff', '--no-renames', '--name-only', '--diff-filter=D'])
+  const paths = list(['ls-files', '--cached', '--others', '--exclude-standard']).filter((path) => !gone.includes(path))
+  for (const path of paths) assertUnlinked(dir, dirname(path))
+  return paths
 }
 
 function temporary(t) {
