@@ -309,8 +309,10 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
   for (const serverUrl of ['http://mawsom.example/mcp', 'http://[::1]:8000/mcp', 'ftp://localhost:2121/mcp', 'ws://localhost:8000/mcp']) {
     assert.throws(() => readSource(root, {serverUrl, dev: true}), refused(serverUrl), serverUrl)
   }
-  // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/
-  for (const name of ['Mawsom', 'mawsom--local']) assert.throws(() => readSource(root, {name}), /name/, name)
+  // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/, and so does a name longer than the
+  // 64 characters that the Agent Plugins manifest allows
+  for (const name of ['Mawsom', 'mawsom--local', 'a'.repeat(65)]) assert.throws(() => readSource(root, {name}), /name/, name)
+  assert.equal(readSource(root, {name: 'a'.repeat(64)}).name, 'a'.repeat(64))
   // the refused builds below run in a scratch copy of the repository, never in the checkout itself
   const repo = copy(t)
   // `build.mjs --server http://localhost:8000/mcp --name mawsom-local --out <tmp>` without --dev exits 1
