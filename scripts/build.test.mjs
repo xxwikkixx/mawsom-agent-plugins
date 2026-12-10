@@ -310,6 +310,50 @@ test('a skill source ends with exactly one line break, in LF or CRLF line ending
   }
 })
 
+test('each source file is UTF-8, with no byte-order mark', (t) => {
+  // each case below writes its bytes where the build keeps them: a new last line of source/skill.md or README.md, or
+  // the description in source/mawsom.json
+  const marked = {
+    'source/skill.md': (dir) => `${read(dir, 'source/skill.md')}<bytes>\n`,
+    'source/mawsom.json': (dir) => `${JSON.stringify({...json(dir, 'source/mawsom.json'), description: '<bytes>'}, null, 2)}\n`,
+    'README.md': (dir) => `${read(dir, 'README.md')}<bytes>\n`,
+  }
+  const withBytes = (dir, path, bytes) => {
+    const [before, after] = marked[path](dir).split('<bytes>')
+    writeFileSync(join(dir, path), Buffer.concat([Buffer.from(before), Buffer.from(bytes), Buffer.from(after)]))
+  }
+  // in temporary copies where one of those files holds the Windows-1252 apostrophe 92 there, or starts with a UTF-8
+  // byte-order mark, the build and --check each exit 1 with an error that names that file and UTF-8, and nothing changes
+  for (const path of Object.keys(marked)) {
+    for (const edit of [
+      (dir) => withBytes(dir, path, [0x92]),
+      (dir) => writeFileSync(join(dir, path), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), readFileSync(join(dir, path))])),
+    ]) {
+      const dir = copy(t)
+      edit(dir)
+      const before = tree(dir)
+      for (const args of [['scripts/build.mjs'], ['scripts/build.mjs', '--check']]) {
+        const refusal = build(args, dir)
+        assert.equal(refusal.status, 1, `${args.join(' ')} with ${path}`)
+        assert.ok(refusal.stderr.includes(path) && refusal.stderr.includes('UTF-8'), refusal.stderr)
+      }
+      assert.deepEqual(tree(dir), before)
+    }
+  }
+  // in a temporary copy where each of those files holds a curly apostrophe and a U+FEFF, written in UTF-8, there instead,
+  // the build succeeds, --check passes, and the skill copies, the README and both manifests keep both characters, since
+  // a U+FEFF is a byte-order mark only at the start of a file
+  const dir = copy(t)
+  for (const path of Object.keys(marked)) withBytes(dir, path, [0xe2, 0x80, 0x99, 0xef, 0xbb, 0xbf])
+  const run = build(['scripts/build.mjs'], dir)
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(build(['scripts/build.mjs', '--check'], dir).status, 0)
+  for (const folder of ['plugins/agent-plugins', 'plugins/claude']) signIn(dir, read(dir, `${folder}/skills/mawsom/SKILL.md`))
+  assert.ok(read(dir, 'source/skill.md').endsWith('\u2019\uFEFF\n'))
+  assert.ok(read(dir, 'README.md').endsWith('\u2019\uFEFF\n'))
+  for (const path of MANIFESTS) assert.equal(json(dir, path).description, '\u2019\uFEFF', path)
+})
+
 test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --dev', (t) => {
   // readSource throws /serverUrl/ for each of 'http://mawsom.example/mcp', 'https://mawsom.example/mcp/',
   // 'https://mawsom.example/', 'https://mawsom.example/mcp?x=1' and 'https://u:p@mawsom.example/mcp'
