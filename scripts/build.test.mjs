@@ -154,6 +154,18 @@ test('the committed plugin files are exactly what the generator writes', (t) => 
   assert.match(stale.stderr, /plugins\/agent-plugins\/skills\/mawsom\/SKILL\.md/)
   assert.ok(read(dir, 'plugins/claude/.mcp.json').endsWith(' '))
   assert.equal(existsSync(join(dir, 'plugins/agent-plugins/skills/mawsom/SKILL.md')), false)
+  // --check compares bytes: in a temporary copy whose source/skill.md ends with a line that holds U+FFFD, a skill copy in
+  // which that character became the byte 92, which a lossy decode also reads as U+FFFD, is reported
+  const hidden = copy(t)
+  writeFileSync(join(hidden, 'source/skill.md'), `${read(hidden, 'source/skill.md')}\uFFFD\n`)
+  assert.equal(build(['scripts/build.mjs'], hidden).status, 0)
+  const path = 'plugins/agent-plugins/skills/mawsom/SKILL.md'
+  const bytes = readFileSync(join(hidden, path))
+  const at = bytes.indexOf('\uFFFD')
+  writeFileSync(join(hidden, path), Buffer.concat([bytes.subarray(0, at), Buffer.from([0x92]), bytes.subarray(at + 3)]))
+  const lossy = build(['scripts/build.mjs', '--check'], hidden)
+  assert.equal(lossy.status, 1)
+  assert.match(lossy.stderr, /plugins\/agent-plugins\/skills\/mawsom\/SKILL\.md/)
 })
 
 test('the Agent Plugins files pass the official 1.0.0 schemas', () => {
