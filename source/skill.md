@@ -17,7 +17,7 @@ The person's yes covers only the plan that they saw. Pass that plan's `revision_
 
 If the plan's `out_of_date` is true, say so before you suggest marking the ticket ready or replanning it.
 
-Only maintainers, organization owners, and admins can mark a ticket ready. If `mark_ticket_ready` fails with `forbidden`, tell the person that their role can't mark tickets ready.
+Only maintainers, organization owners, and admins can mark a ticket ready. If `mark_ticket_ready` fails with `forbidden`, tell the person what the error's message says. Don't assume that their role is the cause, because a sign-in that doesn't allow changes fails the same way.
 
 ## Turn a list of issues into tickets
 
