@@ -539,12 +539,12 @@ test("the skill keeps the spec's ticket rules", () => {
   }
   // the bullet that reads the git remote says never to show or repeat its URL, which can hold a token
   assert.match(paragraph(skill, '`git remote get-url origin`'), /never show or repeat the remote URL/i)
-  // and the limits, taken from the snapshot: '20 MiB', '16 KiB of UTF-8', '10 minutes' and '20,000 characters'
+  // and the limits, taken from the snapshot: '20 MiB', '16 KiB of UTF-8', 'within 10 minutes' and '20,000 characters'
   const text = contract.tools.find(({name}) => name === 'send_ticket_message').inputSchema.properties.text
   for (const phrase of [
     `${contract.upload.max_file_bytes / 2 ** 20} MiB`,
     `${contract.upload.max_inline_text_bytes / 2 ** 10} KiB of UTF-8`,
-    `${contract.upload.link_seconds / 60} minutes`,
+    `within ${contract.upload.link_seconds / 60} minutes`,
     `${text.maxLength.toLocaleString('en-US')} characters`,
   ]) {
     assert.ok(body.includes(phrase), phrase)
