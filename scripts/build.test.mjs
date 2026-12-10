@@ -500,6 +500,42 @@ test('each field that the build copies from source/mawsom.json is a string', (t)
   }
 })
 
+test('each string that the build copies from source/mawsom.json is well-formed Unicode', (t) => {
+  // in a temporary copy where vscode is approved and tested holds its record, readSource throws an error that starts
+  // with the field and asks for well-formed Unicode when version, description, marketplace, repository, owner or
+  // license, or the record's app, plugin or date, ends with a lone surrogate, which JSON.stringify writes as \ud800
+  const dir = copy(t)
+  const record = {app: '1.149.0', plugin: '1.0.0', date: '2026-12-20'}
+  const source = {...json(dir, 'source/mawsom.json'), apps: states(['vscode']), tested: {vscode: record}}
+  const write = (fields) => writeFileSync(join(dir, 'source/mawsom.json'), `${JSON.stringify(fields, null, 2)}\n`)
+  const names = (field) => (error) => error.message.startsWith(`${field} must be well-formed Unicode`)
+  for (const field of ['version', 'description', 'marketplace', 'repository', 'owner', 'license']) {
+    write({...source, [field]: `${source[field]}\ud800`})
+    assert.throws(() => readSource(dir), names(field), field)
+  }
+  for (const field of ['app', 'plugin', 'date']) {
+    write({...source, tested: {vscode: {...record, [field]: `${record[field]}\ud800`}}})
+    assert.throws(() => readSource(dir), names(`tested.vscode.${field}`), field)
+  }
+  // so with that lone surrogate in the record's app, the build and --check each exit 1 and name tested.vscode.app, and
+  // nothing changes
+  write({...source, tested: {vscode: {...record, app: '1.149.0\ud800'}}})
+  const before = tree(dir)
+  for (const args of [['scripts/build.mjs'], ['scripts/build.mjs', '--check']]) {
+    const refusal = build(args, dir)
+    assert.equal(refusal.status, 1, args.join(' '))
+    assert.match(refusal.stderr, /^tested\.vscode\.app must be well-formed Unicode/)
+  }
+  assert.deepEqual(tree(dir), before)
+  // a surrogate pair is well-formed: with an emoji in the description and in the record's app, the build succeeds, and
+  // both manifests and the README's tested line carry it
+  write({...source, description: 'Manage tickets \u{1F600}', tested: {vscode: {...record, app: '1.149.0 \u{1F600}'}}})
+  const run = build(['scripts/build.mjs'], dir)
+  assert.equal(run.status, 0, run.stderr)
+  for (const path of MANIFESTS) assert.equal(json(dir, path).description, 'Manage tickets \u{1F600}', path)
+  assert.ok(read(dir, 'README.md').includes('Tested with VS Code 1.149.0 \u{1F600} and plugin 1.0.0 on 2026-12-20.'))
+})
+
 test('a tested record needs the app version, the plugin version and the date', (t) => {
   // in a temporary copy where vscode is approved, readSource throws /tested/, naming vscode and the missing field,
   // for a record without plugin, one without date, and one whose app is empty
