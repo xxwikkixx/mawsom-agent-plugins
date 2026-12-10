@@ -107,18 +107,32 @@ function namesOnlyTheServer(text) {
   }
 }
 
-// What the skill's repository command must print for each origin remote: owner/repo, or nothing. Several URLs hold a
-// token. null is a folder with no origin remote.
+// What the skill's repository command must print for each origin remote. It prints owner/repo only when the whole URL
+// is https://[user@]github.com/OWNER/REPO[.git], git@github.com:OWNER/REPO[.git] or
+// ssh://git@github.com/OWNER/REPO[.git], and nothing for any other URL. Several URLs hold a token. null is a folder with
+// no origin remote.
 const REMOTES = [
   ['https://github.com/owner/repo.git', 'owner/repo'],
-  ['git@github.com:owner/repo.git', 'owner/repo'],
-  ['ssh://git@github.com/owner/repo', 'owner/repo'],
-  ['ssh://git@github.com:22/owner/repo.git', 'owner/repo'],
-  ['https://x-access-token:ghp_SECRET@github.com/owner/repo.git/', 'owner/repo'],
+  ['https://github.com/owner/repo', 'owner/repo'],
   ['https://ghp_SECRET@github.com/owner/repo', 'owner/repo'],
+  ['https://x-access-token:ghp_SECRET@github.com/owner/repo.git', 'owner/repo'],
+  ['git@github.com:owner/repo.git', 'owner/repo'],
+  ['git@github.com:owner/repo', 'owner/repo'],
+  ['ssh://git@github.com/owner/repo', 'owner/repo'],
+  ['ssh://git@github.com/My-Org/my_repo.v2.git', 'My-Org/my_repo.v2'],
+  ['https://github.com/owner', ''],
+  ['https://github.com/owner/repo/', ''],
   ['https://github.com/owner/repo?access_token=ghp_SECRET', ''],
-  ['https://oauth2:ghp_SECRET@gitlab.example.com/group', ''],
+  ['https://github.com/owner/repo?ref=/ghp_SECRET/x', ''],
+  ['https://github.com/owner/repo#ghp_SECRET', ''],
+  ['ssh://git@github.com:22/owner/repo.git', ''],
+  ['http://github.com/owner/repo', ''],
+  ['https://github.com.evil.example/owner/repo', ''],
+  ['https://evil.example/github.com/owner/repo', ''],
+  ['https://evil.example/x@github.com/owner/repo', ''],
+  ['https://oauth2:ghp_SECRET@gitlab.example.com/group/project', ''],
   ['https://ghp_SECRET@github.com', ''],
+  ['/srv/git/ghp_SECRET/repo', ''],
   [null, ''],
 ]
 
@@ -155,7 +169,18 @@ const suggest = (command, own = 'Never run `git remote get-url origin` on its ow
   '  ```',
   `  ${own}, and never show or repeat the remote URL, because the URL can hold a token. Suggest the repository whose \`full_name\` is that \`owner/repo\`. If the command prints nothing, or no \`full_name\` matches, ask without a suggestion.`,
 ].join('\n')
-const REMOTE_COMMAND = "git remote get-url origin 2>/dev/null | sed -nE -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\\1#p'"
+const REMOTE_COMMAND = String.raw`git remote get-url origin 2>/dev/null | LC_ALL=C sed -n -e 's#[.]git$##' -e 's#^https://\([A-Za-z0-9._~%:-]*@\)\{0,1\}github[.]com/\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\2#p' -e 's#^git@github[.]com:\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\1#p' -e 's#^ssh://git@github[.]com/\([A-Za-z0-9-]\{1,\}/[A-Za-z0-9._-]\{1,\}\)$#\1#p'`
+// Commands that print owner/repo for some other URL, or print more than owner/repo.
+const WRONG_COMMANDS = [
+  // the last two path parts of any URL
+  String.raw`git remote get-url origin 2>/dev/null | sed -nE -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\1#p'`,
+  // no $ after the repository, so the rest of the URL follows owner/repo
+  REMOTE_COMMAND.replaceAll(String.raw`\{1,\}\)$#`, String.raw`\{1,\}\)#`),
+  // any host in place of github.com
+  REMOTE_COMMAND.replaceAll('github[.]com', '[A-Za-z0-9.-]\\{1,\\}'),
+  // the user part, which can hold a token, before owner/repo
+  REMOTE_COMMAND.replace(String.raw`#\2#p`, String.raw`#\1\2#p`),
+]
 
 // The two calls that take a pass_token, and how the skill's bullet for each begins. Rules 4 and 5 hold for both.
 const PASS_CALLS = [
@@ -338,6 +363,7 @@ const RULES = [
       suggest("git remote get-url origin 2>/dev/null | sed -E -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([^/]+/[^/]+)$#\\1#'"),
       suggest(REMOTE_COMMAND, 'You can also run `git remote get-url origin` on its own'),
       suggest(REMOTE_COMMAND).replace('If your shell is PowerShell or cmd, ask without a suggestion.', 'If your shell is PowerShell or cmd, run `git remote get-url origin` and reduce the URL yourself.'),
+      ...WRONG_COMMANDS.map((command) => suggest(command)),
     ],
   },
   {
