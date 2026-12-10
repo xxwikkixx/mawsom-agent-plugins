@@ -241,7 +241,10 @@ test('the plugins carry only a manifest, an address and the skill', () => {
 test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --dev', (t) => {
   // readSource throws /serverUrl/ for each of 'http://mawsom.example/mcp', 'https://mawsom.example/mcp/',
   // 'https://mawsom.example/', 'https://mawsom.example/mcp?x=1' and 'https://u:p@mawsom.example/mcp'
-  // also for a fragment, and for a loopback address over https without dev
+  // also for a fragment, and for a loopback address over https without dev: localhost, a name under localhost,
+  // localhost with a final dot, any 127.x.x.x, [::1] and the IPv6 form of 127.0.0.1
+  // the error never repeats the address, which can hold a password
+  const refused = (serverUrl) => (error) => /serverUrl/.test(error.message) && !error.message.includes(serverUrl)
   for (const serverUrl of [
     'http://mawsom.example/mcp',
     'https://mawsom.example/mcp/',
@@ -250,18 +253,30 @@ test('the address must be the HTTPS /mcp endpoint, and a loopback one needs --de
     'https://u:p@mawsom.example/mcp',
     'https://mawsom.example/mcp#x',
     'https://localhost:8443/mcp',
+    'https://app.localhost:8443/mcp',
+    'https://localhost.:8443/mcp',
+    'https://127.0.0.2:8443/mcp',
+    'https://[::1]:8443/mcp',
+    'https://[::ffff:127.0.0.1]:8443/mcp',
   ]) {
-    assert.throws(() => readSource(root, {serverUrl}), /serverUrl/, serverUrl)
+    assert.throws(() => readSource(root, {serverUrl}), refused(serverUrl), serverUrl)
   }
+  assert.throws(() => readSource(root, {serverUrl: 'https://user:secret@mawsom.example/mcp'}), (error) => !error.message.includes('secret'))
   assert.equal(readSource(root, {serverUrl: 'https://mawsom.example/mcp'}).serverUrl, 'https://mawsom.example/mcp')
+  // an address that differs only in letter case or an explicit default port is the same address, written the short way
+  assert.equal(readSource(root, {serverUrl: 'https://MAWSOM.example:443/mcp'}).serverUrl, 'https://mawsom.example/mcp')
   // {serverUrl: 'http://localhost:8000/mcp'} throws /serverUrl/ without dev, and works with {dev: true}
-  // so does 127.0.0.1
+  // so does 127.0.0.1, and with dev, a loopback address over https works too
   for (const serverUrl of ['http://localhost:8000/mcp', 'http://127.0.0.1:8000/mcp']) {
-    assert.throws(() => readSource(root, {serverUrl}), /serverUrl/, serverUrl)
+    assert.throws(() => readSource(root, {serverUrl}), refused(serverUrl), serverUrl)
     assert.equal(readSource(root, {serverUrl, dev: true}).serverUrl, serverUrl)
   }
-  // {serverUrl: 'http://mawsom.example/mcp', dev: true} throws /serverUrl/
-  assert.throws(() => readSource(root, {serverUrl: 'http://mawsom.example/mcp', dev: true}), /serverUrl/)
+  assert.equal(readSource(root, {serverUrl: 'http://localhost:80/mcp', dev: true}).serverUrl, 'http://localhost/mcp')
+  assert.equal(readSource(root, {serverUrl: 'https://[::1]:8443/mcp', dev: true}).serverUrl, 'https://[::1]:8443/mcp')
+  // {serverUrl: 'http://mawsom.example/mcp', dev: true} throws /serverUrl/, and so does a scheme other than http and https
+  for (const serverUrl of ['http://mawsom.example/mcp', 'ftp://localhost:2121/mcp', 'ws://localhost:8000/mcp']) {
+    assert.throws(() => readSource(root, {serverUrl, dev: true}), refused(serverUrl), serverUrl)
+  }
   // the overrides {name: 'Mawsom'} and {name: 'mawsom--local'} throw /name/
   for (const name of ['Mawsom', 'mawsom--local']) assert.throws(() => readSource(root, {name}), /name/, name)
   // the refused builds below run in a scratch copy of the repository, never in the checkout itself
