@@ -122,9 +122,17 @@ const REMOTES = [
   [null, ''],
 ]
 
+// The caller's environment without its GIT_ variables, which can point git at another repository or change what it
+// prints, and without the global and system git config.
+const gitEnv = (env) => ({
+  ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('GIT_'))),
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+})
+
 // Runs the shell command in a new Git repository once for each origin remote in REMOTES, and returns what it prints.
-function remoteOutputs(command) {
-  const env = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}
+function remoteOutputs(command, callerEnv = process.env) {
+  const env = {...callerEnv, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}
   const dir = mkdtempSync(join(tmpdir(), 'mawsom-remote-'))
   try {
     const git = (...args) => spawnSync('git', args, {cwd: dir, env, encoding: 'utf8'})
@@ -526,6 +534,28 @@ test('the skill follows its rules, and each wrong-advice copy breaks its rule', 
   assert.ok(paragraph(skill, '`upload_link_expired`').includes('`create_upload_link` again'))
   // paragraph(skill, '`waiting_for_help`') includes '`recovery`'
   assert.ok(paragraph(skill, '`waiting_for_help`').includes('`recovery`'))
+})
+
+test("the remote fixtures run git only in their own repository, whatever the caller's GIT_ variables say", () => {
+  const caller = mkdtempSync(join(tmpdir(), 'mawsom-caller-'))
+  try {
+    const git = (...args) => spawnSync('git', ['-C', caller, ...args], {env: gitEnv(process.env), encoding: 'utf8'})
+    assert.equal(git('init', '-q').status, 0)
+    assert.equal(git('remote', 'add', 'origin', 'https://github.com/caller/checkout.git').status, 0)
+    // a git hook, or git -c, runs the tests with variables like these
+    const outputs = remoteOutputs('git remote get-url origin', {
+      ...process.env,
+      GIT_DIR: join(caller, '.git'),
+      GIT_WORK_TREE: caller,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'url.https://example.invalid/.insteadOf',
+      GIT_CONFIG_VALUE_0: 'https://github.com/',
+    })
+    assert.equal(git('remote', 'get-url', 'origin').stdout, 'https://github.com/caller/checkout.git\n', "the caller's origin")
+    assert.deepEqual(outputs, REMOTES.map(([url]) => (url === null ? '' : `${url}\n`)))
+  } finally {
+    rmSync(caller, {recursive: true, force: true})
+  }
 })
 
 test("the skill keeps the spec's ticket rules", () => {
