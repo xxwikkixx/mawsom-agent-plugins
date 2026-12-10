@@ -11,8 +11,9 @@ const LOCAL_HTTP = ['localhost', '127.0.0.1']
 const LOOPBACK = new BlockList()
 LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4')
 LOOPBACK.addAddress('::1', 'ipv6')
-const FRONTMATTER = /^---(\r?\n)((?:[^\n]*\n)*?)---(?:\r?\n|$)/
-const NAME_FIELD = /^(?:name|"name"|'name')[ \t]*:(?:[ \t][^\n]*|\r)?\n(?:(?:[ \t][^\n]*|\r)?\n)*/gm
+const FRONTMATTER = /^---(\r?\n)(?:[^\n]*\n)*?---(?:\r?\n|$)/
+const NAME_KEY = /^(?:name|"name"|'name')[ \t]*:/gm
+const NAME_LINE = /^(?:name|"name"|'name')[ \t]*:[ \t]+(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\r\n]|'')*'|[^\s#'"|>&*!%@`[\]{},?:-][^\r\n]*?)(?=(?:[ \t]+#[^\n]*|[ \t]*\r?)\n(?:[ \t]*(?:#[^\n]*)?\r?\n)*(?![ \t\r\n#]))/m
 const START = '<!-- install:start -->'
 const END = '<!-- install:end -->'
 
@@ -68,7 +69,11 @@ export function readSource(root, overrides = {}) {
   }
   checkApps(source.apps)
   checkTested(source.tested)
-  if (!FRONTMATTER.test(source.skill)) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
+  const [frontmatter] = FRONTMATTER.exec(source.skill) ?? []
+  if (frontmatter === undefined) throw new Error('skill: source/skill.md must start with frontmatter between --- lines')
+  if (frontmatter.match(NAME_KEY)?.length !== 1 || !NAME_LINE.test(frontmatter)) {
+    throw new Error('skill: the frontmatter of source/skill.md needs one name, with a plain or quoted value that ends on its line')
+  }
   return source
 }
 
@@ -163,11 +168,10 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`
 const approved = (source) => APPS.filter((app) => source.apps[app.id] === 'approved')
 
 function skillCopy(source) {
-  const [frontmatter, eol, fields] = FRONTMATTER.exec(source.skill)
-  const rest = source.skill.slice(frontmatter.length)
-  const body = rest === '' || rest.endsWith('\n') ? rest : `${rest}${eol}`
+  const [frontmatter, eol] = FRONTMATTER.exec(source.skill)
+  const skill = `${frontmatter.replace(NAME_LINE, `name: ${source.name}`)}${source.skill.slice(frontmatter.length)}`
   return [
-    `---${eol}name: ${source.name}${eol}${fields.replace(NAME_FIELD, '')}---${eol}${body}`,
+    skill.endsWith('\n') ? skill : `${skill}${eol}`,
     '## Sign in',
     '',
     `Mawsom's address is \`${source.serverUrl}\`. The person signs in once, in the browser window that their app opens.`,
