@@ -7,7 +7,7 @@ import {basename, join, relative, sep} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import Ajv2020 from 'ajv/dist/2020.js'
-import {readSource, render} from './build.mjs'
+import {APPS, readSource, render} from './build.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const CATALOGS = ['.github/plugin/marketplace.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']
@@ -221,6 +221,23 @@ test("the release files name Mawsom's production address, repository and VS Code
   const exempt = ['scripts/build.mjs', 'scripts/build.test.mjs']
   const loopback = workingTree().filter((path) => !exempt.includes(path) && /localhost|127\.0\.0\.1/i.test(read(root, path)))
   assert.deepEqual(loopback, [])
+})
+
+test('the APPS templates, filled with the release names, give the Global Constraints steps', () => {
+  // APPS lists copilot-cli, vscode, claude-code and codex, in that order
+  // each template, with {name} 'mawsom', {marketplace} 'mawsom-agent-plugins' and {repository}
+  // 'xxwikkixx/mawsom-agent-plugins' filled in, gives that app's steps as written out above; the link's values sit
+  // in a query inside the redirect's url parameter, so they're encoded twice
+  const values = {name: 'mawsom', marketplace: 'mawsom-agent-plugins', repository: 'xxwikkixx/mawsom-agent-plugins'}
+  const fill = (template, encode = (value) => value) => template.replace(/\{(name|marketplace|repository)\}/g, (_, key) => encode(values[key]))
+  const twice = (value) => encodeURIComponent(encodeURIComponent(value))
+  assert.deepEqual(APPS.map((app) => app.id), ALL)
+  for (const [index, app] of APPS.entries()) {
+    const step = STEPS[index]
+    assert.deepEqual(app.commands.map((command) => fill(command)), step.commands ?? [], app.id)
+    assert.equal(app.link === null ? null : fill(app.link, twice), step.link ?? null, app.id)
+    for (const key of ['signIn', 'update', 'uninstall']) assert.equal(fill(app[key]), step[key], `${app.id} ${key}`)
+  }
 })
 
 test('the plugins carry only a manifest, an address and the skill', () => {
