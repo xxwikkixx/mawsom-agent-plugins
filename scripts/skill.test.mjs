@@ -207,6 +207,21 @@ const RULES = [
     },
     wrong: ['If the message asks for a repository, read `list_projects`, call `set_ticket_repository` with the one that matches the git remote, tell the person after they choose, and replan unless the person agrees otherwise.'],
   },
+  {
+    name: 'nothing changes before the OK',
+    at: '`search` filter',
+    check(text) {
+      // no create_ticket or send_ticket_message before the bullet that waits for the OK, and none until the OK
+      const preview = holding(text, 'how many tickets')
+      const before = text.slice(text.indexOf('## Turn a list of issues into tickets'), preview.start)
+      assert.doesNotMatch(before, /`(create_ticket|send_ticket_message)`/)
+      assert.match(text.slice(preview.start, preview.end), /wait for their OK\. Until they give it, don't call `create_ticket` or `send_ticket_message`\./)
+    },
+    wrong: [
+      'Before you create a ticket for an issue, look for a ticket in the chosen project that already tracks it. The `search` filter matches the text you give it as written. Call `list_tickets` with the project\'s `project_id` and the issue\'s title as `search`. Call it once more for each reference that the issue names, such as "Drop Fake 1.1", with that reference alone as `search`. Before you decide that an issue isn\'t tracked, pass each `next_cursor` back as `cursor` until it is null. Send an issue that is already tracked to its ticket with `send_ticket_message`, and create no ticket for it.',
+      {at: 'how many tickets', text: "Show the person what you'll do: how many tickets you'll create, which issues go to which existing tickets, and where open questions go. Then wait for their OK. Until they give it, don't call `create_ticket`. Send each issue that a ticket already tracks to that ticket with `send_ticket_message` right away."},
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
