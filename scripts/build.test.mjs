@@ -291,12 +291,14 @@ test('a skill source ends with exactly one line break, in LF or CRLF line ending
   assert.equal(run.status, 0, run.stderr)
   for (const folder of ['plugins/agent-plugins', 'plugins/claude']) signIn(dir, read(dir, `${folder}/skills/mawsom/SKILL.md`))
   // in temporary copies whose source/skill.md has no final line break, or a final blank line, in LF or CRLF line
-  // endings, the build exits 1 with an error that names skill and asks for one line break, and writes nothing
+  // endings, or a final line of spaces, the build exits 1 with an error that names skill and asks for one line
+  // break, and writes nothing
   for (const edit of [
     (skill) => skill.replace(/\r?\n$/, ''),
     (skill) => skill.replace(/(\r?\n)$/, '$1$1'),
     (skill) => crlf(skill).replace(/\r\n$/, ''),
     (skill) => `${crlf(skill)}\r\n`,
+    (skill) => skill.replace(/(\r?\n)$/, '$1  $1'),
   ]) {
     const scratch = copy(t)
     writeFileSync(join(scratch, 'source/skill.md'), edit(read(scratch, 'source/skill.md')))
