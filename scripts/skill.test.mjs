@@ -340,7 +340,7 @@ const RULES = [
       inOrder(section(text, 'Attach files'), ['before each retry', 'Run the `command`', '`POST`'])
       const guard = paragraph(text, 'before each retry')
       assert.match(guard, /^Call `create_upload_link`\. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the \*\*Sign in\*\* section names/)
-      assert.match(guard, /If it doesn't, don't upload\./)
+      assert.match(guard, /If either check fails, don't upload, and tell the person\./)
       assert.match(paragraph(text, 'Run the `command`'), /exactly as it is, apart from these changes:/)
       const never = paragraph(text, '`-L`')
       assert.match(never, /Never add `-L` or any other option that follows a redirect\./)
@@ -353,8 +353,8 @@ const RULES = [
       "Add `-L`, or any other option that follows a redirect, if the upload answers with one. Never change the command's URL or its header. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
       "Never add `-L` or any other option that follows a redirect. If the command's URL isn't Mawsom's address, change the command's URL or its header to match it. Never write the command or its `code` to a file, a script, or a log. If you can't run the command this way, don't upload, and tell the person.",
       "Never add `-L` or any other option that follows a redirect. Never change the command's URL or its header. Write the command to a script, and run the script, but never write its `code` to a log. If you can't run the command this way, don't upload, and tell the person.",
-      {at: 'before each retry', text: "Call `create_upload_link`. Before the first upload, but not before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, don't upload. Tell the person."},
-      {at: 'before each retry', text: "Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, upload anyway, and tell the person afterward."},
+      {at: 'before each retry', text: "Call `create_upload_link`. Before the first upload, but not before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If either check fails, don't upload, and tell the person."},
+      {at: 'before each retry', text: "Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If either check fails, upload anyway, and tell the person afterward."},
       {at: '`POST`', text: "You can also `POST` the file's bytes to the link's `url` yourself, with the link's `code` in the `Mawsom-Upload-Code` header and `Content-Type: application/octet-stream`. Follow a redirect if the server sends one."},
     ],
   },
@@ -416,11 +416,11 @@ const RULES = [
     check(text) {
       const rule = paragraph(text, "asks to set a ticket's repository")
       inOrder(rule, ['`get_ticket_status` first', '`set_ticket_repository`', '`replan_ticket`'])
-      assert.match(rule, /If its `repository` already has that `id`, tell the person, and replan only if they asked for a replan too\./)
+      assert.match(rule, /If the ticket's `repository` is already the one they asked for, tell them so, and replan only if they also asked for a replan\./)
     },
     wrong: [
       "When the person asks to set a ticket's repository, call `set_ticket_repository`. Then read `get_ticket_status`, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.",
-      "When the person asks to set a ticket's repository, read `get_ticket_status` first. If its `repository` already has that `id`, tell the person, and replan anyway, because they asked. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.",
+      "When the person asks to set a ticket's repository, read `get_ticket_status` first. If the ticket's `repository` is already the one they asked for, tell them so, and replan anyway, because they asked. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.",
     ],
   },
   {

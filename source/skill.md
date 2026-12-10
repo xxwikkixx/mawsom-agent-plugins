@@ -49,7 +49,7 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 - An error with code `busy` means that Mawsom was busy with that ticket. Retry the same call after a moment, with the same arguments and the same `idempotency_key`, at most twice. If it fails with `busy` again, tell the person.
 - Call `press_good_enough` for each ticket that the person names, one or all. Pass the `pass_token` from that ticket's latest `get_ticket_status`. If the call's response is lost, make the same call once more with the same `idempotency_key` and the same `pass_token`. Success means that the decision landed. If the `pass_token` has changed, read the status again and ask the person. An error with code `stale_pass` means that the pass changed and nothing was saved, so read the status again and ask the person.
 - Pass `mark_ticket_ready` the `revision_hash` of the plan that the person saw, as `plan_revision_hash`. An error with code `conflict` changes nothing, and its message says why. Read `get_ticket_status` to tell the reasons apart:
-  - If `plan.revision_hash` isn't the hash you passed, the plan changed after the person saw it. Show them the new summary. Unless their direction covers a changed plan, wait for their yes to the new plan before you try again.
+  - If `plan.revision_hash` isn't the hash you passed, the plan changed after the person saw it. Show them the new summary. Unless their direction to go ahead covers a changed plan, wait for their yes to the new plan before you try again.
   - If the message asks for a repository, the plan was written without one. When `repository` is null, ask the person which of the project's repositories in `list_projects` to use. Call `set_ticket_repository` only after they choose. Whether or not you set the repository, replan only when the person agrees.
   - For any other conflict, tell the person what the message says.
 - When a ticket is `stopped`, read `get_ticket_status` and tell the person the reason that it reports. The reason is its `planning_failure`, a plan whose `out_of_date` is true, or `update_failed` in `brief_unavailable_reason`, after a failed update. If it reports none of these, say that Mawsom gave no reason.
@@ -57,7 +57,7 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 
 ## Repository and replanning
 
-- When the person asks to set a ticket's repository, read `get_ticket_status` first. If its `repository` already has that `id`, tell the person, and replan only if they asked for a replan too. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.
+- When the person asks to set a ticket's repository, read `get_ticket_status` first. If the ticket's `repository` is already the one they asked for, tell them so, and replan only if they also asked for a replan. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.
 - A repository that the person picks because you asked, after `mark_ticket_ready` failed with `conflict`, isn't a request to replan. Ask them before you replan.
 - Other new information doesn't change an existing plan until a replan. A replan uses the AI allowance, so call `replan_ticket` only when the person agrees.
 - Pass `replan_ticket` the `pass_token` from the latest `get_ticket_status`, and a new `idempotency_key` for each replan. If the call's response is lost, make the same call once more with the same `idempotency_key` and the same `pass_token`. Success means that the replan landed. If the `pass_token` has changed, read the status again and ask the person. An error with code `stale_pass` means that the pass changed and the replan changed nothing, so read the status again and ask the person.
@@ -65,7 +65,7 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 ## Attach files
 
 - Mawsom takes text, Markdown, PDF, DOCX, PNG, JPEG, and WebP files of up to 20 MiB each, from contributors and maintainers.
-- Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If it doesn't, don't upload. Tell the person.
+- Call `create_upload_link`. Before each upload, and before each retry, check that the link's `url` has the same origin as the address that the **Sign in** section names, and that its path starts with `/api/mcp/uploads/`. If either check fails, don't upload, and tell the person.
 - Run the `command` that `create_upload_link` returns within 10 minutes, exactly as it is, apart from these changes:
   - Replace `<file>` with `@` and the file's path, written as one word quoted for your shell. Never use the raw path. For example, write `'@/home/me/Review Notes.md'` in bash, zsh, or PowerShell. Inside single quotes, write a `'` in the path as `'\''` in bash or zsh, or as `''` in PowerShell.
   - On Windows, write `curl.exe` in place of `curl`. In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`.
