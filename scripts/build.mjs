@@ -118,7 +118,7 @@ function checkSkill(skill, nameLine) {
   if (!NAME_ENDS.test(frontmatter.slice(head.length))) {
     throw new Error(`skill: start the field after ${nameLine} in the first column of source/skill.md, so that the name ends on its line`)
   }
-  if (!/[^\r\n]\r?\n$/.test(skill)) throw new Error('skill: end source/skill.md with exactly one line break, after its last line of text')
+  if (!/\S[^\S\r\n]*\r?\n$/.test(skill)) throw new Error('skill: end source/skill.md with exactly one line break, after its last line of text')
 }
 
 function checkTested(tested) {
