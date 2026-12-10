@@ -397,6 +397,25 @@ const RULES = [
       "When the person asks to set a ticket's repository, read `get_ticket_status` first. If its `repository` already has that `id`, tell the person, and replan anyway, because they asked. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.",
     ],
   },
+  {
+    name: 'the file list shows whether this upload landed',
+    at: 'whether an upload landed',
+    check(text) {
+      const rule = paragraph(text, 'whether an upload landed')
+      assert.match(rule, /call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null\./)
+      assert.match(rule, /Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size\./)
+      const minutes = contract.upload.link_seconds / 60
+      assert.match(rule, new RegExp(`If its \`added_at\` is no earlier than ${minutes} minutes before the link's \`expires_at\`, the file is there\\.`))
+      assert.match(rule, /If no file matches, the file isn't there\./)
+      assert.match(rule, /Then don't report success and don't get a new link\./)
+    },
+    wrong: [
+      "To see whether an upload landed, call `list_ticket_files` once, and read its first page. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then don't report success and don't get a new link. Tell the person what you found.",
+      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, whatever its `size_bytes`. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then don't report success and don't get a new link. Tell the person what you found.",
+      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. Whatever its `added_at`, the file is there. If no file matches, the file isn't there. Then don't report success and don't get a new link. Tell the person what you found.",
+      "To see whether an upload landed, call `list_ticket_files`, and pass each `next_cursor` back as `cursor` until it is null. Look for a file whose `filename` is the one you passed to `create_upload_link`, and whose `size_bytes` is your file's size. If its `added_at` is no earlier than 10 minutes before the link's `expires_at`, the file is there. If no file matches, the file isn't there. If the only match was added earlier, it may be the same file attached before. Then report success, but don't get a new link. Tell the person what you found.",
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
