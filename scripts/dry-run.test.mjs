@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename, delimiter, join} from 'node:path'
 import {test} from 'node:test'
@@ -127,6 +127,7 @@ function add(source) {
   }
   state.marketplace = source
   save()
+  if (config.failFirstAdd && state.adds === 1) fail('Failed to add marketplace: the network dropped')
   if (config.moveMain) execFileSync('git', config.moveMain)
 }
 
@@ -220,8 +221,10 @@ function codex() {
   } else fail('the stub has no answer for: ' + command, 2)
 }
 
-if (command === '--version') out(config.version)
-else if (config.answers && Object.hasOwn(config.answers, command)) out(config.answers[command])
+if (command === '--version') {
+  out(config.version)
+  process.exit(config.versionExit || 0)
+} else if (config.answers && Object.hasOwn(config.answers, command)) out(config.answers[command])
 else ({copilot, claude, codex})[config.cli]()
 `
 
@@ -438,3 +441,77 @@ for (const [name, fault, reason] of CODEX_FAULTS) {
     assert.match(result.stdout, reason)
   })
 }
+
+// Each app's install step, as the Connect page shows it, for a source.
+const PASTES = {
+  copilot: (source) => [['plugin', 'marketplace', 'add', source], ['plugin', 'install', 'mawsom@mawsom-agent-plugins']],
+  claude: (source) => [['plugin', 'install', 'mawsom', '--marketplace', source]],
+  codex: (source) => [['plugin', 'marketplace', 'add', source], ['plugin', 'add', 'mawsom@mawsom-agent-plugins', '--json']],
+}
+
+const appLine = (stdout, name) => stdout.split('\n').find((line) => line.startsWith(`${name} `)) ?? ''
+
+function copy(t, change = () => {}) {
+  const dir = join(temporary(t), 'copy')
+  cpSync(root, dir, {recursive: true, filter: (path) => !['.git', 'node_modules'].includes(basename(path))})
+  change(dir)
+  return dir
+}
+
+test('each app runs its whole install step twice, as a person who pastes it again', LINUX, (t) => {
+  const {calls, run} = stubs(t, PINNED)
+  const result = run([])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  for (const line of LINES) assert.match(result.stdout, line)
+  const source = realpathSync(root)
+  for (const [cli, paste] of Object.entries(PASTES)) {
+    const lines = calls().filter((call) => call.cli === cli && (call.args.includes('add') || call.args.includes('install')))
+    assert.deepEqual(lines.map((call) => call.args), [...paste(source), ...paste(source)], cli)
+  }
+  assert.ok(result.stderr.includes(`Copilot CLI: \`copilot plugin marketplace add ${source}\` exited 1: Failed to add marketplace: Marketplace "mawsom-agent-plugins" already registered, and the marketplace list shows the same source`), result.stderr)
+})
+
+const ADDRESS = /MCP server mawsom has the address https:\/\/example\.invalid\/mcp, not https:\/\/mawsom\.com\/mcp/
+const BROKEN = [
+  ['without its skill', (dir) => ['agent-plugins', 'claude'].forEach((plugin) => rmSync(join(dir, 'plugins', plugin, 'skills/mawsom/SKILL.md'))), {
+    'Copilot CLI': /fail: .*the skill list has no mawsom from mawsom@mawsom-agent-plugins/,
+    'Claude Code': /fail: .*details lists no skill mawsom/,
+    Codex: /fail: .*the installed copy has no skills\/mawsom\/SKILL\.md/,
+  }],
+  ['with another address', (dir) => {
+    for (const file of ['plugins/agent-plugins/mcp.json', 'plugins/claude/.mcp.json']) {
+      const mcp = JSON.parse(readFileSync(join(dir, file), 'utf8'))
+      mcp.mcpServers.mawsom.url = 'https://example.invalid/mcp'
+      writeFileSync(join(dir, file), `${JSON.stringify(mcp, null, 2)}\n`)
+    }
+  }, {'Copilot CLI': ADDRESS, 'Claude Code': ADDRESS, Codex: ADDRESS}],
+  ["without Claude Code's MCP file", (dir) => rmSync(join(dir, 'plugins/claude/.mcp.json')), {
+    'Copilot CLI': /: pass\./,
+    'Claude Code': /fail: .*no MCP server is named mawsom/,
+    Codex: /: pass\./,
+  }],
+]
+
+for (const [name, change, lines] of BROKEN) {
+  test(`a copy ${name} fails each app it breaks`, LINUX, (t) => {
+    const {run} = stubs(t, PINNED)
+    const result = run(['--source', copy(t, change)])
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    for (const [app, line] of Object.entries(lines)) assert.match(appLine(result.stdout, app), line, app)
+  })
+}
+
+test('each app fails on the marketplace source when an identical copy registered it first', LINUX, (t) => {
+  const other = copy(t)
+  const {run} = stubs(t, PINNED)
+  const result = run(['--preregister-from', other])
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  const source = realpathSync(root)
+  const wrong = {
+    'Copilot CLI': `marketplace mawsom-agent-plugins is from Local: ${other}, not Local: ${source}`,
+    'Claude Code': `marketplace mawsom-agent-plugins is from ${other}, not ${source}`,
+    Codex: `marketplace mawsom-agent-plugins is from ${other}, not ${source}`,
+  }
+  for (const [app, reason] of Object.entries(wrong)) assert.ok(appLine(result.stdout, app).includes(reason), `${app}: ${result.stdout}`)
+  assert.doesNotMatch(result.stdout, /has the address|no skills|no skill mawsom/, 'the copy is healthy, so only the source fails')
+})
