@@ -358,6 +358,19 @@ const RULES = [
       "Only maintainers, organization owners, and admins can mark a ticket ready. If `mark_ticket_ready` fails with `forbidden`, tell the person what the error's message says. Assume that their role is the cause, whatever the message says.",
     ],
   },
+  {
+    name: 'an answer names its question',
+    at: '`question_version`',
+    check(text) {
+      const rule = paragraph(text, '`question_version`')
+      assert.match(rule, /Every answer needs both\. Leave both out only for a message that answers no question\./)
+      assert.doesNotMatch(rule, /both or neither/i)
+    },
+    wrong: [
+      "Send each answer with `send_ticket_message`. Pass the question's `id` as `question_id` and its `version` as `question_version`. Pass both or neither. If `send_ticket_message` fails with `stale_question`, read the status again and ask the person about the changed question. Don't send their earlier answer to it.",
+      "Send each answer with `send_ticket_message`, and pass the question's `id` as `question_id` and its `version` as `question_version`. Every answer needs both. Leave both out only for a message that answers no question, or for an answer whose `version` you don't have. If `send_ticket_message` fails with `stale_question`, read the status again and ask the person about the changed question. Don't send their earlier answer to it.",
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
