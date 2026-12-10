@@ -350,6 +350,30 @@ test('each app has one known state', (t) => {
   }
 })
 
+test('a tested record needs the app version, the plugin version and the date', (t) => {
+  // in a temporary copy where vscode is approved, readSource throws /tested/, naming vscode and the missing field,
+  // for a record without plugin, one without date, and one whose app is empty
+  const dir = copy(t)
+  const source = json(dir, 'source/mawsom.json')
+  const withTested = (vscode) => writeFileSync(join(dir, 'source/mawsom.json'), JSON.stringify({...source, apps: states(['vscode']), tested: {vscode}}))
+  for (const [record, field] of [
+    [{app: '1.149.0'}, 'plugin'],
+    [{app: '1.149.0', plugin: '1.0.0'}, 'date'],
+    [{app: '', plugin: '1.0.0', date: '2026-12-20'}, 'app'],
+  ]) {
+    withTested(record)
+    const names = (error) => /tested/.test(error.message) && /\bvscode\b/.test(error.message) && new RegExp(`\\b${field}\\b`).test(error.message)
+    assert.throws(() => readSource(dir), names, JSON.stringify(record))
+  }
+  // so `npm run build` there exits 1 and leaves the README as it was
+  const readme = read(dir, 'README.md')
+  assert.equal(build(['scripts/build.mjs'], dir).status, 1)
+  assert.equal(read(dir, 'README.md'), readme)
+  // a complete record works
+  withTested({app: '1.149.0', plugin: '1.0.0', date: '2026-12-20'})
+  assert.deepEqual(readSource(dir).tested, {vscode: {app: '1.149.0', plugin: '1.0.0', date: '2026-12-20'}})
+})
+
 test('the skill copy needs the frontmatter of source/skill.md', (t) => {
   // in a temporary copy whose source/skill.md has no frontmatter, readSource throws /skill/
   const dir = copy(t)
