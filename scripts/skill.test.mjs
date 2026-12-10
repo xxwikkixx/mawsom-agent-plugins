@@ -384,6 +384,19 @@ const RULES = [
       'When a ticket is `stopped`, read `get_ticket_status` and tell the person the reason that it reports. The reason is its `planning_failure`, a plan whose `out_of_date` is true, or `update_failed` in `brief_unavailable_reason`, after a failed update. If it reports none of these, say that the plan went out of date.',
     ],
   },
+  {
+    name: 'the same repository needs no replan',
+    at: "asks to set a ticket's repository",
+    check(text) {
+      const rule = paragraph(text, "asks to set a ticket's repository")
+      inOrder(rule, ['`get_ticket_status` first', '`set_ticket_repository`', '`replan_ticket`'])
+      assert.match(rule, /If its `repository` already has that `id`, tell the person, and replan only if they asked for a replan too\./)
+    },
+    wrong: [
+      "When the person asks to set a ticket's repository, call `set_ticket_repository`. Then read `get_ticket_status`, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.",
+      "When the person asks to set a ticket's repository, read `get_ticket_status` first. If its `repository` already has that `id`, tell the person, and replan anyway, because they asked. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.",
+    ],
+  },
 ]
 
 test('the snapshot records one Mawsom commit and the whole contract', () => {
