@@ -9,6 +9,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const GITHUB = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
 const SHA = /^[0-9a-f]{40}$/
 const TIMEOUT = 5 * 60 * 1000
+// The whole version word in a CLI's --version output, suffix included, without a full stop that ends the sentence.
+const VERSION = /(?:^|\s)(\d+\.\d+\.\d+\S*?)\.?(?=\s|$)/
 // What a CLI may run besides node and itself. gh isn't here, so no CLI can ask it for the person's GitHub token.
 const TOOLS = ['git', 'sh']
 
@@ -97,13 +99,15 @@ function codex(app, source, want) {
 
 function install(app, step) {
   const reasons = app.preregister === undefined ? [] : failed(app.run(['plugin', 'marketplace', 'add', app.preregister])).map((reason) => `preregistering: ${reason}`)
-  const lines = [...step, ...step].map(({args, add = false}) => ({...app.run(args), add}))
+  // The whole step runs twice, as a person who pastes it again does.
+  const lines = [step, step].flatMap((paste, index) => paste.map(({args, add = false}) => ({...app.run(args), add, repeat: index === 1})))
   return {lines, reasons, notes: []}
 }
 
+// A repeated marketplace add may fail, as Copilot CLI's does, when the marketplace list then shows the same source.
 function allowAdds(lines, same, reasons, notes) {
   for (const line of lines.filter((line) => failed(line).length > 0)) {
-    if (line.add && same) notes.push(`${failed(line)[0]}, and the marketplace list shows the same source`)
+    if (line.add && line.repeat && same) notes.push(`${failed(line)[0]}, and the marketplace list shows the same source`)
     else reasons.push(...failed(line))
   }
 }
@@ -244,7 +248,14 @@ function session(app, root, preregister) {
     return {args, line: [app.cli, ...args].join(' '), status: result.status, signal: result.signal, error: result.error, stdout: result.stdout ?? '', stderr: result.stderr ?? ''}
   }
   const version = run(['--version'])
-  return {...app, run, vendor, preregister, version: /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(version.stdout)?.[0] ?? 'unknown', broken: failed(version)}
+  return {...app, run, vendor, preregister, version: VERSION.exec(version.stdout)?.[1] ?? 'unknown', broken: failed(version)}
+}
+
+// Why --require-all refuses an app, or undefined when its CLI answers --version with exactly the pinned version.
+function unpinned(app) {
+  if (app.version === null) return `${app.cli} isn't on PATH`
+  if (app.broken.length > 0) return app.broken[0]
+  return app.version === PINNED[app.cli] ? undefined : `${app.cli} is ${app.version}`
 }
 
 function gitIn(root) {
@@ -296,9 +307,9 @@ function dryRun(root, source, preregister, requireAll) {
   }
   const want = expected(source.dir)
   const apps = APPS.map((app) => session(app, root, preregister))
-  const unpinned = requireAll ? apps.filter((app) => app.version !== PINNED[app.cli]) : []
-  for (const app of unpinned) console.error(`--require-all needs ${app.name} ${PINNED[app.cli]}, and ${app.version === null ? `${app.cli} isn't on PATH` : `${app.cli} is ${app.version}`}`)
-  if (unpinned.length > 0) return 1
+  const refused = requireAll ? apps.map((app) => [app, unpinned(app)]).filter(([, reason]) => reason !== undefined) : []
+  for (const [app, reason] of refused) console.error(`--require-all needs ${app.name} ${PINNED[app.cli]}, and ${reason}`)
+  if (refused.length > 0) return 1
   let status = 0
   for (const app of apps) {
     if (app.version === null) {
