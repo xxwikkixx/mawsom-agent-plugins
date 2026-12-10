@@ -277,15 +277,30 @@ test('the plugins carry only a manifest, an address and the skill', () => {
   signIn(root, skill('plugins/claude').toString('utf8'))
 })
 
-test('a skill source with a final blank line or CRLF line endings passes the skill checks', (t) => {
-  // in temporary copies whose source/skill.md gains a final blank line, or CRLF line endings, the build succeeds,
-  // and each copy is that source followed by a ## Sign in section
-  for (const edit of [(skill) => skill.replace(/(\r?\n)$/, '$1$1'), (skill) => skill.replace(/\r?\n/g, '\r\n')]) {
-    const dir = copy(t)
-    writeFileSync(join(dir, 'source/skill.md'), edit(read(dir, 'source/skill.md')))
-    const run = build(['scripts/build.mjs'], dir)
-    assert.equal(run.status, 0, run.stderr)
-    for (const folder of ['plugins/agent-plugins', 'plugins/claude']) signIn(dir, read(dir, `${folder}/skills/mawsom/SKILL.md`))
+test('a skill source ends with exactly one line break, in LF or CRLF line endings', (t) => {
+  // in a temporary copy whose source/skill.md has CRLF line endings, the build succeeds, and each copy is that source
+  // followed by a ## Sign in section
+  const crlf = (skill) => skill.replace(/\r?\n/g, '\r\n')
+  const dir = copy(t)
+  writeFileSync(join(dir, 'source/skill.md'), crlf(read(dir, 'source/skill.md')))
+  const run = build(['scripts/build.mjs'], dir)
+  assert.equal(run.status, 0, run.stderr)
+  for (const folder of ['plugins/agent-plugins', 'plugins/claude']) signIn(dir, read(dir, `${folder}/skills/mawsom/SKILL.md`))
+  // in temporary copies whose source/skill.md has no final line break, or a final blank line, in LF or CRLF line
+  // endings, the build exits 1 with an error that names skill and asks for one line break, and writes nothing
+  for (const edit of [
+    (skill) => skill.replace(/\r?\n$/, ''),
+    (skill) => skill.replace(/(\r?\n)$/, '$1$1'),
+    (skill) => crlf(skill).replace(/\r\n$/, ''),
+    (skill) => `${crlf(skill)}\r\n`,
+  ]) {
+    const scratch = copy(t)
+    writeFileSync(join(scratch, 'source/skill.md'), edit(read(scratch, 'source/skill.md')))
+    const before = tree(scratch)
+    const refusal = build(['scripts/build.mjs'], scratch)
+    assert.equal(refusal.status, 1, JSON.stringify(read(scratch, 'source/skill.md').slice(-12)))
+    assert.match(refusal.stderr, /skill.*\bone line break\b/)
+    assert.deepEqual(tree(scratch), before)
   }
 })
 
@@ -500,9 +515,6 @@ test('the skill copy keeps the source text and sets only its name', (t) => {
   // a body that starts with an indented code block keeps its indentation
   const code = copyOf('---\nname: other\n---\n\n    indented code\n\nText\n')
   assert.ok(code.startsWith('---\nname: mawsom\n---\n\n    indented code\n\nText\n\n## Sign in\n'), JSON.stringify(code))
-  // a source without a final line break gets one before the Sign in section
-  const unended = copyOf('---\nname: other\n---\n\nText')
-  assert.ok(unended.startsWith('---\nname: mawsom\n---\n\nText\n\n## Sign in\n'), JSON.stringify(unended))
 })
 
 test('the packaged plugin and the catalogs never depend on which apps are approved', (t) => {
