@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {appendFileSync, cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {basename, join, relative, sep} from 'node:path'
+import {basename, join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import Ajv2020 from 'ajv/dist/2020.js'
@@ -56,19 +56,33 @@ const json = (dir, path) => JSON.parse(read(dir, path))
 const states = (approved) => Object.fromEntries(ALL.map((id) => [id, approved.includes(id) ? 'approved' : 'pending']))
 const install = (step) => step.link ?? step.commands.join('\n')
 
+function entries(dir, folder = '') {
+  return readdirSync(join(dir, folder), {withFileTypes: true}).flatMap((entry) => {
+    const path = folder === '' ? entry.name : `${folder}/${entry.name}`
+    return entry.isDirectory() ? entries(dir, path) : [{path, entry}]
+  })
+}
+
 function files(dir) {
-  return readdirSync(dir, {recursive: true, withFileTypes: true})
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
+  return entries(dir)
+    .map(({path, entry}) => {
+      assert.ok(entry.isFile(), `${path} is not a regular file`)
+      return path
+    })
     .sort()
 }
 
-const tree = (dir) => Object.fromEntries(files(dir).map((path) => [path, read(dir, path)]))
+function content(dir, path) {
+  const full = join(dir, path)
+  return lstatSync(full).isSymbolicLink() ? Buffer.from(`symbolic link to ${readlinkSync(full)}`) : readFileSync(full)
+}
+
+const tree = (dir) => Object.fromEntries(entries(dir).map(({path}) => [path, content(dir, path)]))
 
 function workingTree() {
   return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
     .split('\0')
-    .filter((path) => path !== '' && existsSync(join(root, path)))
+    .filter((path) => path !== '' && lstatSync(join(root, path), {throwIfNoEntry: false}) !== undefined)
 }
 
 function temporary(t) {
@@ -219,7 +233,7 @@ test("the release files name Mawsom's production address, repository and VS Code
   // no file that `git ls-files -z --cached --others --exclude-standard` lists, apart from scripts/build.mjs
   // and scripts/build.test.mjs, contains 'localhost' or '127.0.0.1'
   const exempt = ['scripts/build.mjs', 'scripts/build.test.mjs']
-  const loopback = workingTree().filter((path) => !exempt.includes(path) && /localhost|127\.0\.0\.1/i.test(read(root, path)))
+  const loopback = workingTree().filter((path) => !exempt.includes(path) && /localhost|127\.0\.0\.1/i.test(content(root, path).toString('utf8')))
   assert.deepEqual(loopback, [])
 })
 
@@ -384,7 +398,7 @@ test('a local build is a separate plugin and leaves the repository alone', (t) =
   // before: the sha256 of every file that `git ls-files -z --cached --others --exclude-standard` lists,
   // and `git status --porcelain=v1 --untracked-files=all`
   const snapshot = () => ({
-    hashes: Object.fromEntries(workingTree().map((path) => [path, createHash('sha256').update(readFileSync(join(root, path))).digest('hex')])),
+    hashes: Object.fromEntries(workingTree().map((path) => [path, createHash('sha256').update(content(root, path)).digest('hex')])),
     status: git(['status', '--porcelain=v1', '--untracked-files=all']),
   })
   const before = snapshot()
