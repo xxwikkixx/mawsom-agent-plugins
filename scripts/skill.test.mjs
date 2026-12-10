@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
@@ -104,6 +106,48 @@ function namesOnlyTheServer(text) {
     assert.ok(SERVER_NAMES.has(span) || ['true', 'false', 'null', 'curl', NAME].includes(span), `the Mawsom server has no ${span}`)
   }
 }
+
+// What the skill's repository command must print for each origin remote: owner/repo, or nothing. Several URLs hold a
+// token. null is a folder with no origin remote.
+const REMOTES = [
+  ['https://github.com/owner/repo.git', 'owner/repo'],
+  ['git@github.com:owner/repo.git', 'owner/repo'],
+  ['ssh://git@github.com/owner/repo', 'owner/repo'],
+  ['ssh://git@github.com:22/owner/repo.git', 'owner/repo'],
+  ['https://x-access-token:ghp_SECRET@github.com/owner/repo.git/', 'owner/repo'],
+  ['https://ghp_SECRET@github.com/owner/repo', 'owner/repo'],
+  ['https://github.com/owner/repo?access_token=ghp_SECRET', ''],
+  ['https://oauth2:ghp_SECRET@gitlab.example.com/group', ''],
+  ['https://ghp_SECRET@github.com', ''],
+  [null, ''],
+]
+
+// Runs the shell command in a new Git repository once for each origin remote in REMOTES, and returns what it prints.
+function remoteOutputs(command) {
+  const env = {...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}
+  const dir = mkdtempSync(join(tmpdir(), 'mawsom-remote-'))
+  try {
+    const git = (...args) => spawnSync('git', args, {cwd: dir, env, encoding: 'utf8'})
+    assert.equal(git('init', '-q').status, 0)
+    return REMOTES.map(([url]) => {
+      git('remote', 'remove', 'origin')
+      if (url !== null) assert.equal(git('remote', 'add', 'origin', url).status, 0)
+      return spawnSync('sh', ['-c', command], {cwd: dir, env, encoding: 'utf8'}).stdout
+    })
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+}
+
+// The repository bullet with another command, or with other words about running git remote get-url origin.
+const suggest = (command, own = 'Never run `git remote get-url origin` on its own') => [
+  "To suggest a repository, use the command below. It prints the `owner/repo` of the origin remote in the folder you're working in, or nothing. If your shell is PowerShell or cmd, ask without a suggestion. Run it exactly as written, in bash, zsh, or sh:",
+  '  ```sh',
+  `  ${command}`,
+  '  ```',
+  `  ${own}, and never show or repeat the remote URL, because the URL can hold a token. Suggest the repository whose \`full_name\` is that \`owner/repo\`. If the command prints nothing, or no \`full_name\` matches, ask without a suggestion.`,
+].join('\n')
+const REMOTE_COMMAND = "git remote get-url origin 2>/dev/null | sed -nE -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\\1#p'"
 
 // Each check throws when the skill breaks its rule. Each wrong copy replaces the bullet that holds the rule's tokens, or
 // the tokens that the copy names. It reverses one meaning and keeps every other phrase that the check looks for.
@@ -241,6 +285,25 @@ const RULES = [
       "The person's yes covers only the plan that they saw. Pass that plan's `revision_hash` to `mark_ticket_ready`. If the plan's `revision_hash` changes, show the person the new summary. Then wait for a new yes. A direction to go ahead covers a changed plan unless the person said that it doesn't.",
       {at: "isn't the hash you passed", text: 'If `plan.revision_hash` isn\'t the hash you passed, the plan changed after the person saw it. Show them the new summary before you try again.'},
       {at: "isn't the hash you passed", text: "If `plan.revision_hash` isn't the hash you passed, the plan changed after the person saw it. Show them the new summary, and try again with the new hash. Don't wait for their yes to the new plan before you try again."},
+    ],
+  },
+  {
+    name: 'the remote URL stays out of the transcript',
+    at: 'To suggest a repository',
+    check(text) {
+      const rule = paragraph(text, 'To suggest a repository')
+      const command = /```sh\n\s*(.+)\n\s*```/.exec(rule)?.[1]
+      assert.ok(command, 'the repository bullet holds a sh command')
+      assert.deepEqual(remoteOutputs(command), REMOTES.map(([, slug]) => (slug ? `${slug}\n` : '')))
+      assert.match(rule, /If your shell is PowerShell or cmd, ask without a suggestion\./)
+      assert.match(rule, /Never run `git remote get-url origin` on its own, and never show or repeat the remote URL/)
+    },
+    wrong: [
+      'To suggest a repository, run `git remote get-url origin` in the folder you\'re working in. Reduce that URL to `owner/repo`. Drop the scheme, any user name or token, the host, and a final `.git`. For example, `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git`, and `ssh://git@github.com/owner/repo` each become `owner/repo`. Never show or repeat the remote URL, because it can hold a token. Suggest the repository whose `full_name` is that `owner/repo`. If none matches, ask without a suggestion.',
+      suggest("git remote get-url origin | sed -E 's#[.]git$##'"),
+      suggest("git remote get-url origin 2>/dev/null | sed -E -e 's#/$##' -e 's#[.]git$##' -e 's#^.*[:/]([^/]+/[^/]+)$#\\1#'"),
+      suggest(REMOTE_COMMAND, 'You can also run `git remote get-url origin` on its own'),
+      suggest(REMOTE_COMMAND).replace('If your shell is PowerShell or cmd, ask without a suggestion.', 'If your shell is PowerShell or cmd, run `git remote get-url origin` and reduce the URL yourself.'),
     ],
   },
 ]
