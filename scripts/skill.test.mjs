@@ -302,11 +302,33 @@ const RULES = [
     at: '`upload_in_progress`',
     check(text) {
       const rule = paragraph(text, '`upload_in_progress`')
-      inOrder(rule, ['still running', '`list_ticket_files`', 'same command again'])
+      inOrder(rule, ['still running', 'Wait for it to end', '`list_ticket_files`', "get a new link only if the file isn't there."])
       assert.match(rule, /(don't|do not|never) get a new link while it runs/i)
+      assert.match(rule, /Never use the old link again, because the first upload may have used it\./)
+      assert.doesNotMatch(rule, /(don't|do not|never) wait|same command/i)
       assert.ok(!rule.includes('`upload_link_used`'))
     },
-    wrong: ["On `upload_in_progress`, the first upload is still running, so get a new link while it runs, then call `list_ticket_files`, and run the same command again if the file isn't there."],
+    wrong: [
+      "On `upload_in_progress`, the first upload is still running, so get a new link while it runs, then call `list_ticket_files`, and run the same command again if the file isn't there.",
+      // the old link again
+      "On `upload_in_progress`, the link's first upload is still running. Wait for it to end, then call `list_ticket_files`. Don't get a new link while it runs. If the file isn't there, run the same command again.",
+      "On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Wait for it to end. Then call `list_ticket_files`, and get a new link only if the file isn't there. Before you get one, use the old link again, because the first upload may have failed.",
+      // the file list before the first upload ends
+      "On `upload_in_progress`, the link's first upload is still running. Don't get a new link while it runs. Don't wait for it to end. Then call `list_ticket_files`, and get a new link only if the file isn't there. Never use the old link again, because the first upload may have used it.",
+    ],
+  },
+  {
+    name: 'every resend after the file list takes a new link',
+    at: '`upload_link_used`',
+    check(text) {
+      const bullets = section(text, 'Attach files').split(/\n(?=\s*- )/).filter((bullet) => bullet.includes('`list_ticket_files`'))
+      assert.ok(bullets.length > 1, 'bullets that call list_ticket_files')
+      for (const bullet of bullets) assert.doesNotMatch(bullet, /same command|same link/i)
+    },
+    wrong: [
+      "On `upload_link_used`, or no response at all, call `list_ticket_files` first, and get a new link only if the file isn't there. After no response at all, run the same command again first.",
+      {at: 'curl shows only the HTTP status', text: "On curl older than 7.76, write `--fail` in place of `--fail-with-body`. With `--fail`, curl shows only the HTTP status of a failed upload, so call `list_ticket_files` after any failure, and run the same command again if the file isn't there."},
+    ],
   },
   {
     name: 'rule 10',
