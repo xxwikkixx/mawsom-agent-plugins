@@ -14,7 +14,7 @@ The plugin adds Mawsom's address and the `mawsom` skill to your app. The skill t
 
 ## Disconnect or remove
 
-To disconnect an app from your Mawsom account, open Account Security in Mawsom. Under **Connected agents**, select **Disconnect** next to the app. To remove the plugin from an app, follow that app's uninstall step above.
+To disconnect an app from your Mawsom account, open Account Security in Mawsom. Under **Connected agents**, select **Disconnect** next to the app. If the install section above lists your app, follow its uninstall step to remove the plugin. In any other app, remove the `mawsom` plugin, or the Mawsom server you added, with that app's own steps.
 
 ## Change the plugin
 
