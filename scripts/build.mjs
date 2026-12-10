@@ -77,6 +77,7 @@ export function readSource(root, overrides = {}) {
   if (frontmatter.match(NAME_KEY)?.length !== 1 || !NAME_LINE.test(frontmatter)) {
     throw new Error('skill: the frontmatter of source/skill.md needs one name, with a plain or quoted value that ends on its line')
   }
+  if (!/[^\r\n]\r?\n$/.test(source.skill)) throw new Error('skill: end source/skill.md with exactly one line break, after its last line of text')
   return source
 }
 
@@ -174,7 +175,7 @@ function skillCopy(source) {
   const [frontmatter, eol] = FRONTMATTER.exec(source.skill)
   const skill = `${frontmatter.replace(NAME_LINE, `name: ${source.name}`)}${source.skill.slice(frontmatter.length)}`
   return [
-    skill.endsWith('\n') ? skill : `${skill}${eol}`,
+    skill,
     '## Sign in',
     '',
     `Mawsom's address is \`${source.serverUrl}\`. The person signs in once, in the browser window that their app opens.`,
