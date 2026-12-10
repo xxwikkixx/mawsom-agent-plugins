@@ -133,6 +133,8 @@ const REMOTES = [
   ['https://oauth2:ghp_SECRET@gitlab.example.com/group/project', ''],
   ['https://ghp_SECRET@github.com', ''],
   ['/srv/git/ghp_SECRET/repo', ''],
+  // [A-Za-z] matches é in en_US.UTF-8, so the command sets LC_ALL=C
+  ['https://github.com/own\u00e9r/repo', ''],
   [null, ''],
 ]
 
