@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const NAME = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/
+const NAME = /^(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 const STATES = ['approved', 'pending', 'withheld']
 const LOCAL_HTTP = ['localhost', '127.0.0.1']
 const LOOPBACK = new BlockList()
