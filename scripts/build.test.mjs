@@ -12,6 +12,8 @@ import {APPS, readSource, render} from './build.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const CATALOGS = ['.github/plugin/marketplace.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']
 const MANIFESTS = ['plugins/agent-plugins/plugin.json', 'plugins/claude/.claude-plugin/plugin.json']
+const ADDRESS = 'https://mawsom.com/mcp'
+const VERSION = '1.0.0'
 const VSCODE_LINK = 'https://vscode.dev/redirect?url=vscode%3A%2F%2Fchat-plugin%2Finstall%3Fsource%3Dxxwikkixx%252Fmawsom-agent-plugins%26plugin%3Dmawsom'
 const STEPS = [
   {
@@ -206,16 +208,16 @@ test('every manifest names one plugin, one version and one address', () => {
 })
 
 test("the release files name Mawsom's production address, repository and VS Code link", (t) => {
-  // mcpServers.mawsom.url === 'https://mawsom.com/mcp' in plugins/agent-plugins/mcp.json and plugins/claude/.mcp.json
+  // mcpServers.mawsom.url === ADDRESS in plugins/agent-plugins/mcp.json and plugins/claude/.mcp.json
   for (const path of ['plugins/agent-plugins/mcp.json', 'plugins/claude/.mcp.json']) {
-    assert.equal(json(root, path).mcpServers.mawsom.url, 'https://mawsom.com/mcp', path)
+    assert.equal(json(root, path).mcpServers.mawsom.url, ADDRESS, path)
   }
-  // both plugin.json files: the first release's version '1.0.0', homepage 'https://mawsom.com/account/agents' and
+  // both plugin.json files: the release's version VERSION, homepage <the origin of ADDRESS>/account/agents and
   // repository 'https://github.com/xxwikkixx/mawsom-agent-plugins'
   for (const path of MANIFESTS) {
     const manifest = json(root, path)
-    assert.equal(manifest.version, '1.0.0', path)
-    assert.equal(manifest.homepage, 'https://mawsom.com/account/agents', path)
+    assert.equal(manifest.version, VERSION, path)
+    assert.equal(manifest.homepage, `${new URL(ADDRESS).origin}/account/agents`, path)
     assert.equal(manifest.repository, 'https://github.com/xxwikkixx/mawsom-agent-plugins', path)
   }
   // each catalog's name is 'mawsom-agent-plugins', and its one plugin entry is named 'mawsom'
@@ -546,11 +548,12 @@ test('the README gives each approved app its exact install, sign-in, update and 
     ...listed.flatMap((step) => [step.update, step.uninstall]),
   ])
   // in a copy where no app is approved, the install section names no app and gives the empty-state text
-  // with serverUrl
+  // with serverUrl, which is ADDRESS
   const none = installSection(read(withSource(t, {apps: states([])}), 'README.md'))
   assert.doesNotMatch(none, /copilot|vs ?code|claude|codex/i)
   assert.match(none, /No app has passed Mawsom's [^.]*checks yet\./)
-  assert.match(none, /`https:\/\/mawsom\.com\/mcp`[^.]* as a remote MCP server\./)
+  const [, offer] = none.split(`\`${ADDRESS}\``)
+  assert.match(offer ?? '', /^[^.]* as a remote MCP server\./)
   // render throws when the README lacks either marker, or has them in the wrong order
   const source = readSource(root)
   for (const readme of ['<!-- install:start -->\n', '<!-- install:end -->\n', '<!-- install:end -->\n<!-- install:start -->\n']) {
