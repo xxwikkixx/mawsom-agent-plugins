@@ -119,6 +119,10 @@ function plugin(name) {
   }
 }
 
+function installedRoot() {
+  return path.join(vendor, 'installed-plugins', MARKETPLACE, NAME)
+}
+
 function add(source) {
   state.adds += 1
   if (github(source)) {
@@ -133,6 +137,10 @@ function add(source) {
 
 function install() {
   if (state.marketplace === undefined) fail('marketplace ' + MARKETPLACE + ' not found')
+  if (config.cli === 'copilot' && github(state.marketplace) && !fs.existsSync(installedRoot())) {
+    fs.mkdirSync(path.dirname(installedRoot()), {recursive: true})
+    fs.cpSync(plugin('agent-plugins').dir, installedRoot(), {recursive: true})
+  }
   state.installed = true
   save()
 }
@@ -151,7 +159,7 @@ function copilot() {
     out(state.marketplace === undefined ? [] : [{name: MARKETPLACE, source: (github(state.marketplace) ? 'GitHub: ' : 'Local: ') + state.marketplace, isDefault: false}])
   } else if (command === 'plugin list --json') {
     const p = installed('agent-plugins')
-    const rows = p ? [{name: NAME, marketplace: MARKETPLACE, version: p.version, enabled: true, rootPath: p.dir}] : []
+    const rows = p ? [{name: NAME, marketplace: MARKETPLACE, version: p.version, enabled: true, ...(github(state.marketplace) ? {} : {rootPath: p.dir})}] : []
     if (p && config.otherMawsom) rows.unshift({name: NAME, marketplace: 'other-marketplace', version: '0.0.1', enabled: true, rootPath: config.otherMawsom})
     out(rows)
   } else if (command === 'mcp list --json') {
@@ -160,7 +168,8 @@ function copilot() {
     out({mcpServers: Object.fromEntries(servers)})
   } else if (command === 'skill list --json') {
     const p = installed('agent-plugins')
-    const from = config.skillFrom ? {path: path.join(config.skillFrom, 'skills', NAME), pluginName: 'other'} : p && p.skill && {path: path.dirname(p.skill), pluginName: NAME}
+    const root = github(state.marketplace) ? installedRoot() : p?.dir
+    const from = config.skillFrom ? {path: path.join(config.skillFrom, 'skills', NAME), pluginName: 'other'} : p && p.skill && {path: path.join(root, 'skills', NAME), pluginName: NAME}
     out(p && from ? [{name: NAME, description: 'Mawsom', source: 'plugin', enabled: true, userInvocable: true, ...from}] : [])
   } else fail('the stub has no answer for: ' + command, 2)
 }
@@ -456,6 +465,24 @@ test('Copilot CLI checks its own skill directory, past a mawsom from another mar
   const result = run([])
   assert.equal(result.status, 0, result.stdout + result.stderr)
   assert.match(result.stdout, LINES[0])
+})
+
+test('Copilot CLI accepts the GitHub marketplace skill when plugin list omits rootPath', LINUX, (t) => {
+  const repo = github(t)
+  const {run} = stubs(t, {copilot: PINNED.copilot}, {copilot: {repos: {[REPO]: repo.work}}, repo})
+  const result = run(['--source', REPO, '--sha', repo.second])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, LINES[0])
+})
+
+test('Copilot CLI rejects a GitHub install whose skill comes from another marketplace', LINUX, (t) => {
+  const repo = github(t)
+  const other = temporary(t)
+  cpSync(join(root, 'plugins/agent-plugins'), other, {recursive: true})
+  const {run} = stubs(t, {copilot: PINNED.copilot}, {copilot: {repos: {[REPO]: repo.work}, skillFrom: other}, repo})
+  const result = run(['--source', REPO, '--sha', repo.second])
+  assert.equal(result.status, 1, result.stdout)
+  assert.match(result.stdout + result.stderr, /^Copilot CLI \S+: fail: the skill list has no mawsom from mawsom@mawsom-agent-plugins/m)
 })
 
 const CODEX_FAULTS = [

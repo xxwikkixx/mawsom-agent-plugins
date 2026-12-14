@@ -37,19 +37,21 @@ function copilot(app, source, want) {
   allowAdds(lines, same, reasons, notes)
   const plugin = only(plugins?.filter((entry) => entry.name === want.name && entry.marketplace === want.marketplace), (count) => `the plugin list has ${count} ${id}`, reasons)
   if (plugin !== undefined) reasons.push(...installed(plugin, want))
-  if (plugin !== undefined && skills !== undefined) reasons.push(...pluginSkill(skills, plugin, want))
+  if (plugin !== undefined && skills !== undefined) reasons.push(...pluginSkill(skills, plugin, app.vendor, want))
   const servers = Object.entries(mcp?.mcpServers ?? {}).filter(([, server]) => server.sourcePlugin === want.name)
   if (mcp !== undefined) reasons.push(...address(Object.fromEntries(servers)[want.name]?.url, want))
   return {reasons, notes, servers: servers.map(([name]) => name)}
 }
 
 // Copilot CLI's skill list reports the skill's directory, not its SKILL.md file.
-function pluginSkill(skills, plugin, want) {
+function pluginSkill(skills, plugin, vendor, want) {
   const named = skills.filter((skill) => skill.name === want.name)
-  const folder = real(plugin.rootPath) && join(real(plugin.rootPath), 'skills', want.name)
+  const rootPath = plugin.rootPath ?? join(vendor, 'installed-plugins', want.marketplace, want.name)
+  const root = real(rootPath)
+  const folder = root && join(root, 'skills', want.name)
   if (folder && named.some((skill) => skill.source === 'plugin' && real(skill.path) === folder)) return []
   const seen = named.map((skill) => skill.path ?? JSON.stringify(skill))
-  return [`the skill list has no ${want.name} from ${want.name}@${want.marketplace}, whose folder is ${plugin.rootPath}${seen.length > 0 ? `; it lists ${want.name} from ${seen.join(', ')}` : ''}`]
+  return [`the skill list has no ${want.name} from ${want.name}@${want.marketplace}, whose folder is ${rootPath}${seen.length > 0 ? `; it lists ${want.name} from ${seen.join(', ')}` : ''}`]
 }
 
 const real = (path) => (typeof path === 'string' && existsSync(path) ? realpathSync(path) : undefined)
