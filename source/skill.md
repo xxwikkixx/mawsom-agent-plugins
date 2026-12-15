@@ -1,6 +1,6 @@
 ---
 name: mawsom
-description: Manage Mawsom tickets. Use when the person mentions Mawsom, wants to turn a list of issues, a review or a report into Mawsom tickets, asks what Mawsom needs from them or "what's waiting on me in Mawsom?", or wants to answer Mawsom's questions, press Good enough, mark tickets ready to hand off, or attach a file to a ticket.
+description: Use when the person mentions Mawsom, wants to turn a list of issues, a review or a report into Mawsom tickets, asks about a Mawsom ticket limit or "what's waiting on me in Mawsom?", or wants to answer Mawsom's questions, press Good enough, mark tickets ready to hand off, or attach a file to a ticket.
 ---
 
 # Mawsom tickets
@@ -29,20 +29,30 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
   ```
   Never run `git remote get-url origin` on its own, and never show or repeat the remote URL, because the URL can hold a token. Suggest the repository whose `full_name` is that `owner/repo`. If the command prints nothing, or no `full_name` matches, ask without a suggestion.
 - For each issue, look for a ticket in the chosen project that already tracks it. The `search` filter matches the text you give it as written. Call `list_tickets` with the project's `project_id` and the issue's title as `search`. Call it once more for each reference that the issue names, such as "Drop Fake 1.1", with that reference alone as `search`. Before you decide that an issue isn't tracked, pass each `next_cursor` back as `cursor` until it is null.
-- Show the person what you'll do: how many tickets you'll create, which issues go to which existing tickets, and where open questions go. Then wait for their OK. Until they give it, don't call `create_ticket` or `send_ticket_message`. Each ticket starts Mawsom's planning, which uses the organization's monthly AI allowance. There is no other limit on how many tickets you create. Don't merge or drop issues.
+- Show the person what you'll do: how many tickets you'll create, which issues go to which existing tickets, and where open questions go. Each new ticket starts planning. If the batch could exceed their ticket limit, say so and ask which issues to start with. Don't merge or drop issues. Then wait for their OK. Until they give it, don't call `create_ticket` or `send_ticket_message`.
 - After their OK, call `create_ticket` once for each issue that no ticket tracks. Pass the issue's title as `title`, and the issue's text, as written, as `description`. Don't rewrite or pad it. Set `source` to where the issue came from, such as "Redwood Seed – Test Review Feedback (Rooter Sports)". Give each issue one stable `idempotency_key`, such as the review's name and the issue's number. Pass the chosen repository's `id` as `repository_id`. If no repository was chosen, leave `repository_id` out.
 - If `create_ticket` fails with `ticket_deleted`, the person deleted the ticket that this key created. Create it again only if they ask, with a new `idempotency_key`.
 - Send each issue that a ticket already tracks to that ticket with `send_ticket_message`. Create no ticket for it.
 - Send a review's open questions for the development team to the matching ticket with `send_ticket_message`.
 - When the issues came from a document, offer to attach the document to the new tickets.
-- Tell the person which tickets Mawsom is still working on, and don't wait for them. For a ticket in `waiting_for_help`, read `get_ticket_status` and tell the person what its `recovery` says. Give its `state` and its `reason`. When the `reason` is `allowance`, also give the time in `until`, when the allowance renews.
+- Tell the person which tickets Mawsom is still working on, and don't wait for them. For a ticket in `waiting_for_help`, read `get_ticket_status` and tell the person what its `recovery` says. Give its `state` and its `reason`.
+
+## Ticket limits and access
+
+With personal plans active, Free covers AI help on 25 distinct tickets per person per UTC month across all organizations. A ticket counts once, when Mawsom publishes the first successful AI help that person requested on it that month. Reads, manual edits, automatic follow-ups and failed attempts don't count. Pro and Enterprise have no monthly ticket limit.
+
+- On `ticket_limit_reached`, the request was not queued. A refused `create_ticket` created nothing. Report what succeeded, what was refused and what you haven't tried. Give the UTC reset date from the error. Tickets already counted for this person this month still work. Stop requesting help on new ones until the reset or an upgrade. Then resume only unfinished work, reusing the original `idempotency_key` for the same call. Never repeat successful creates.
+- When the `recovery` reason is `ticket_limit`, the work is already queued. Give the time in `until`. Work resumes automatically at that UTC reset or when the requester upgrades. Don't resubmit it or recreate the ticket elsewhere.
+- `allowance` and `allowance_too_small` concern processing capacity, not the person's ticket limit. For `allowance`, give the reset time in `until`. For `allowance_too_small`, direct the person to support.
+- On `plan_paused` or `plan_limit_reached`, explain the message. Direct the person to **My plan** for their own coverage or to an organization owner for team or project limits. On `account_suspended`, stop and direct them to support.
+- On `plan_upgrade_required`, explain that each person working with others needs Pro or Enterprise. One personal plan covers all their organizations. An invitation can propose sponsorship, but neither sending nor accepting it authorizes a charge. An accepted invitee without coverage still needs it to join. Only the person paying or the sponsoring owner can confirm a purchase in Mawsom. Ticket tools can't change plans or authorize payments.
 
 ## Check back and answer
 
 - A ticket's `state` says who acts next. It is `needs_answers`, `being_worked_on`, `waiting_for_help`, `plan_ready`, `ready_to_hand_off`, or `stopped`, as the description of `list_tickets` defines them.
 - When the person asks what's waiting on them, call `list_tickets` twice with `mine` set to true. Pass the `state` `needs_answers` in one call and `plan_ready` in the other. For each call, pass each `next_cursor` back as `cursor`, with the same filters, until it is null.
 - Call `get_ticket_status` for each ticket just before you ask the person about it. Group Mawsom's questions by ticket, with each question's `suggested_answer` and `choices`.
-- Don't ask the person about a question whose `stale` is true, because it changed after Mawsom asked it. Call `refresh_ticket_questions` for that ticket instead. Mawsom replies later. After Mawsom's reply, read `get_ticket_status` again and ask the person about the new question. If the ticket has no stale question, `refresh_ticket_questions` changes nothing.
+- Don't ask the person about a question whose `stale` is true, because it changed after Mawsom asked it. Call `refresh_ticket_questions` for that ticket instead. If the request is refused, report the error rather than waiting for a reply. After Mawsom's reply, read `get_ticket_status` again and ask the person about the new question. If the ticket has no stale question, `refresh_ticket_questions` changes nothing.
 - Ask the person how to answer, or follow a standing direction they gave.
 - Send each answer with `send_ticket_message`, and pass the question's `id` as `question_id` and its `version` as `question_version`. Every answer needs both. Leave both out only for a message that answers no question. If `send_ticket_message` fails with `stale_question`, read the status again and ask the person about the changed question. Don't send their earlier answer to it.
 - Send anything else that the person wants Mawsom to know with `send_ticket_message`. Send text longer than 20,000 characters, or text that the server refuses as too large, as a file instead. Use `attach_text` for up to 16 KiB, and `create_upload_link` above that. Use a new `idempotency_key` for each message or decision, and reuse one only to retry the same call.
@@ -59,7 +69,7 @@ Only maintainers, organization owners, and admins can mark a ticket ready. If `m
 
 - When the person asks to set a ticket's repository, read `get_ticket_status` first. If the ticket's `repository` is already the one they asked for, tell them so, and replan only if they also asked for a replan. Otherwise, call `set_ticket_repository`. Then read `get_ticket_status` again, and call `replan_ticket` with the `pass_token` that it shows. The person's request counts as their agreement to replan.
 - A repository that the person picks because you asked, after `mark_ticket_ready` failed with `conflict`, isn't a request to replan. Ask them before you replan.
-- Other new information doesn't change an existing plan until a replan. A replan uses the AI allowance, so call `replan_ticket` only when the person agrees.
+- Other new information doesn't change an existing plan until a replan. Call `replan_ticket` only when the person agrees. Replanning a ticket already counted for them this UTC month doesn't count it again.
 - Pass `replan_ticket` the `pass_token` from the latest `get_ticket_status`, and a new `idempotency_key` for each replan. If the call's response is lost, make the same call once more with the same `idempotency_key` and the same `pass_token`. Success means that the replan landed. If the `pass_token` has changed, read the status again and ask the person. An error with code `stale_pass` means that the pass changed and the replan changed nothing, so read the status again and ask the person.
 
 ## Attach files

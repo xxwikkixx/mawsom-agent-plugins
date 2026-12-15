@@ -374,6 +374,27 @@ const RULES = [
     ],
   },
   {
+    name: 'personal ticket limits distinguish a refusal from work already queued',
+    at: '`ticket_limit_reached`',
+    check(text) {
+      const free = paragraph(text, '25 distinct tickets')
+      assert.match(free, /per person.*UTC month/i)
+      assert.match(free, /first successful AI/i)
+      const refused = paragraph(text, '`ticket_limit_reached`')
+      assert.match(refused, /not queued/i)
+      assert.match(refused, /already counted/i)
+      const waiting = paragraph(text, '`ticket_limit`')
+      assert.match(waiting, /already queued/i)
+      assert.match(waiting, /`until`/)
+      assert.match(waiting, /don't (retry|resubmit|recreate)/i)
+    },
+    wrong: [
+      'On `ticket_limit_reached`, the request is already queued. Work already counted can continue.',
+      {at: '`ticket_limit`', text: 'With `ticket_limit`, the work is already queued. Retry at `until`.'},
+      {at: '25 distinct tickets', text: 'Free includes 25 distinct tickets per organization each UTC month, on first successful AI help.'},
+    ],
+  },
+  {
     name: 'a yes covers one plan',
     at: 'covers only the plan',
     check(text) {

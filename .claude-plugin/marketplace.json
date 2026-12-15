@@ -5,13 +5,13 @@
   },
   "metadata": {
     "description": "Create and manage Mawsom tickets from your agent: turn a list of issues into tickets, answer Mawsom's questions, and mark tickets ready to hand off.",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "plugins": [
     {
       "name": "mawsom",
       "description": "Create and manage Mawsom tickets from your agent: turn a list of issues into tickets, answer Mawsom's questions, and mark tickets ready to hand off.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "./plugins/claude"
     }
   ]

@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const CATALOGS = ['.github/plugin/marketplace.json', '.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json']
 const MANIFESTS = ['plugins/agent-plugins/plugin.json', 'plugins/claude/.claude-plugin/plugin.json']
 const ADDRESS = 'https://mawsom.com/mcp'
-const VERSION = '1.0.0'
+const VERSION = '1.1.0'
 const VSCODE_LINK = 'https://vscode.dev/redirect?url=vscode%3A%2F%2Fchat-plugin%2Finstall%3Fsource%3Dxxwikkixx%252Fmawsom-agent-plugins%26plugin%3Dmawsom'
 const STEPS = [
   {
